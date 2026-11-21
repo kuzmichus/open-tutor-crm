@@ -12,10 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.cabinet.services.sessions import create_session, set_student_cookie
+from app.common.access import is_cross_site
 from app.database import get_db
+from app.student.models.student import Student
 from app.student.models.student_access import StudentAccess
 from app.templating import templates
-from app.tutor.services.password_hasher import PasswordHasher
+from app.tutor.services.password_hasher import PasswordHasher, verify_dummy
 
 router = APIRouter()
 
@@ -43,14 +45,33 @@ def login_submit(
     password: str = Form(""),
     db: Session = Depends(get_db),
 ) -> HTMLResponse:
-    """Проверяет пароль и открывает сессию ученика (cookie кабинета)."""
+    """Проверяет пароль и открывает сессию ученика (cookie кабинета).
+
+    Кросс-сайтовый POST отклоняется (login CSRF); на промахе поиска PBKDF2
+    исполняется против фиктивного хеша — время не раскрывает существование
+    идентификатора (аудит run-1, low). Архивный ученик получает ту же общую
+    ошибку, что и неверные данные: сессия архивному не выдаётся.
+    """
+    if is_cross_site(request):
+        return _render(request, error=INVALID_CREDENTIALS)
+
     identifier = identifier.strip()
     column = StudentAccess.email if "@" in identifier else StudentAccess.login
     access = db.scalars(
         select(StudentAccess).where(column == identifier)
     ).one_or_none()
 
-    if access is None or not _hasher.verify(password, access.password_hash):
+    if access is None:
+        verify_dummy(password)
+        return _render(request, error=INVALID_CREDENTIALS)
+
+    if not _hasher.verify(password, access.password_hash):
+        return _render(request, error=INVALID_CREDENTIALS)
+
+    student = db.get(Student, access.student_id)
+    if student is None or student.status == "archived":
+        # Сессия архивному не выдаётся; различие от «неверных данных»
+        # не показывается — существование входа не раскрывается.
         return _render(request, error=INVALID_CREDENTIALS)
 
     token = create_session(db, access.student_id)

@@ -76,8 +76,9 @@ def student_completed_lessons(db: Session, student_id: str) -> list[Lesson]:
     """Проведённые уроки ученика: индивидуальные и групповые, где он участник.
 
     Групповое участие берётся по текущему составу — истории членства в
-    модели нет (design D7). Для уже существующих списаний это безопасно:
-    `recalculate` их не удаляет, пока урок остаётся проведённым.
+    модели нет (design D7). Поэтому выборка решает только «что добавить»:
+    delete-ветка `recalculate` не доверяет составу и удаляет списание лишь
+    тогда, когда сам урок не в статусе «Проведён» (аудит run-1, medium).
     """
     member_groups = select(GroupMember.group_id).where(
         GroupMember.student_id == student_id
@@ -146,8 +147,21 @@ def recalculate(db: Session, tutor_id: str, student_id: str) -> int:
     # Урок перестал быть проведённым — его списание больше не имеет смысла.
     # Такие строки остались только у «осиротевших» данных: обычный путь
     # снимает их в `sync_lesson_charge`.
+    #
+    # Списание проведённого группового урока переживает выход участника:
+    # состав текущий, истории членства нет (design D7), поэтому absence
+    # в `completed_ids` неотличима от «урок не проводился». Проверяется
+    # статус самого урока — единственный источник правды (аудит run-1,
+    # medium): урок удалён → списание снято каскадом FK, и ветка его
+    # не встречает.
+    lesson_ids = list(charges.keys())
+    lesson_status = dict(
+        db.execute(
+            select(Lesson.id, Lesson.status).where(Lesson.id.in_(lesson_ids))
+        ).all()
+    ) if lesson_ids else {}
     for lesson_id, operation in charges.items():
-        if lesson_id not in completed_ids:
+        if lesson_status.get(lesson_id) != COMPLETED_STATUS:
             db.delete(operation)
 
     db.commit()

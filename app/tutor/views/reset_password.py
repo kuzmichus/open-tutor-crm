@@ -9,10 +9,12 @@ from app.templating import templates
 from app.tutor.models.tutor import Tutor
 from app.tutor.services.password_hasher import PasswordHasher
 from app.tutor.services.password_reset import PasswordResetService
+from app.tutor.services.sessions import SessionService
 
 router = APIRouter()
 
 _reset = PasswordResetService()
+_sessions = SessionService()
 _hasher = PasswordHasher()
 
 INVALID_LINK = "Ссылка недействительна или устарела. Запросите новую."
@@ -71,8 +73,15 @@ def reset_password_submit(
         return _show_invalid(request, key)
 
     tutor.password_hash = _hasher.hash(password)
-    # Ключ погашается в той же транзакции, что и смена пароля.
-    _reset.consume(db, key)
+    # Ключ гасится атомарно («только если ещё не погашен»): гонка двух
+    # сбросов по одному ключу сменяет пароль не более одного раза, вторая
+    # транзакция откатывается (аудит run-1, low).
+    if not _reset.consume(db, key):
+        db.rollback()
+        return _show_invalid(request, key)
+    # Ротация пароля завершает все действующие сессии (OWASP ASVS 3.3.3):
+    # та же транзакция, что и новый hash (аудит run-1, medium).
+    _sessions.revoke_all(db, tutor_id)
     db.commit()
 
     return RedirectResponse(url="/tutor/login?reset=1", status_code=303)

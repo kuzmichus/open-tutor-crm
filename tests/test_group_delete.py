@@ -1,6 +1,9 @@
 """Удаление группы: каскад членства, изоляция, подтверждение (6.1–6.2)."""
 
+from datetime import UTC, datetime
+
 import pytest
+from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.group.models.group import Group
@@ -183,3 +186,79 @@ def test_manage_modal_closes_after_delete(owner, client, group_factory):
     group_id = group_factory(tutor_id=owner)
     html = client.get(f"/tutor/groups/{group_id}/edit").text
     assert '@group-deleted.window="close()"' in html
+
+
+# --------------------------------------------------------------------------
+# Файлы ДЗ уроков группы удаляются вместе с ней (аудит run-1, low)
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def local_files(tmp_path, monkeypatch):
+    """Все файлы теста идут в `tmp_path`, кэш фабрики хранилища сброшен."""
+    from app.config import settings
+    from app.files.services.storage_factory import get_storage
+
+    monkeypatch.setattr(settings, "files_backend", "local")
+    monkeypatch.setattr(settings, "files_local_root", str(tmp_path / "files"))
+    monkeypatch.setattr(settings, "files_max_size_mb", 20)
+    get_storage.cache_clear()
+    yield tmp_path / "files"
+    get_storage.cache_clear()
+
+
+def _group_lesson(owner, group_id, student_id) -> str:
+    """Групповой урок в составе группы; возвращает id."""
+    from app.lesson.models.lesson import Lesson
+
+    with SessionLocal() as db:
+        lesson = Lesson(
+            group_id=group_id,
+            type="group",
+            starts_at=datetime(2026, 11, 25, 10, 0, tzinfo=UTC),
+            duration_min=60,
+        )
+        db.add(lesson)
+        db.commit()
+        return str(lesson.id)
+
+
+def test_delete_group_removes_homework_files(
+    owner, client, student_factory, local_files
+):
+    """После удаления группы файлы ДЗ её уроков удалены из БД и хранилища.
+
+    Аудит run-1 (low): каскад БД снимает ДЗ и связки, но не строки `files`
+    и не объекты хранилища — они оставались навсегда, скачивание отвечало
+    200. Порядок как у одиночного урока: delete_homework_files до каскада.
+    """
+    from app.files.models.stored_file import StoredFile
+    from app.homework.models.homework import Homework
+
+    group_id, student_ids = _group_with_members(owner, student_factory, count=1)
+    lesson_id = _group_lesson(owner, group_id, student_ids[0])
+
+    upload = client.post(
+        f"/tutor/lessons/{lesson_id}/homework",
+        data={"assignment": "§ 1", "status": "assigned"},
+        files=[("files", ("условие.pdf", b"%PDF-1.7 task", "application/pdf"))],
+        headers={"HX-Request": "true"},
+    )
+    assert upload.status_code == 200
+
+    with SessionLocal() as db:
+        file = db.scalars(select(StoredFile)).one()
+        storage_key = file.storage_key
+        file_id = file.id
+    assert (local_files / storage_key).is_file()
+
+    client.post(f"/tutor/groups/{group_id}/delete", headers={"HX-Request": "true"})
+
+    with SessionLocal() as db:
+        # Метаданные удалены: ни строки `files`, ни объекта в хранилище.
+        assert db.scalars(select(StoredFile)).all() == []
+        assert db.query(Homework).count() == 0
+    assert not (local_files / storage_key).exists()
+
+    # Скачивание по прежнему адресу больше не работает.
+    assert client.get(f"/files/{file_id}").status_code == 404

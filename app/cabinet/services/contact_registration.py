@@ -15,11 +15,13 @@
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.cabinet.models.contact_access import ContactAccess
 from app.cabinet.models.contact_invite import ContactCabinetInvite
+from app.cabinet.services.contact_sessions import delete_contact_sessions
 from app.student.models.student_access import MIN_PASSWORD_LENGTH
 from app.tutor.services.password_hasher import PasswordHasher
 from app.tutor.services.clock import utcnow
@@ -88,6 +90,9 @@ def register_by_invite(
             return [ERROR_EMAIL_TAKEN]
         existing.email = email_value
         existing.password_hash = PasswordHasher().hash(password)
+        # Повторная регистрация — сброс доступа: сессии контакта завершаются
+        # той же транзакцией (аудит run-1, low), как у ученика и репетитора.
+        delete_contact_sessions(db, invite.contact_id)
     else:
         if email_taken(db, email_value):
             return [ERROR_EMAIL_TAKEN]
@@ -99,6 +104,26 @@ def register_by_invite(
             )
         )
 
-    invite.used_at = utcnow()
-    db.commit()
+    # Погашение атомарное («только если ещё не погашен»): гонка двух
+    # одновременных регистраций по одной ссылке успешной делает не более
+    # одной (аудит run-1, low) — симметрично регистрации ученика.
+    consumed = db.execute(
+        update(ContactCabinetInvite)
+        .where(
+            ContactCabinetInvite.token == invite.token,
+            ContactCabinetInvite.used_at.is_(None),
+        )
+        .values(used_at=utcnow())
+    )
+    if consumed.rowcount != 1:
+        db.rollback()
+        return [ERROR_LINK_INVALID]
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # UNIQUE-индекс email как страховка гонки: сообщение то же,
+        # что у предварительной проверки.
+        db.rollback()
+        return [ERROR_EMAIL_TAKEN]
     return []

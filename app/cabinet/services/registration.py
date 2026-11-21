@@ -15,10 +15,12 @@
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.cabinet.models.invite import StudentCabinetInvite
+from app.cabinet.services.sessions import delete_student_sessions
 from app.student.models.student_access import MIN_PASSWORD_LENGTH, StudentAccess
 from app.tutor.services.password_hasher import PasswordHasher
 from app.tutor.services.clock import utcnow
@@ -89,6 +91,9 @@ def register_by_invite(
             return [ERROR_EMAIL_TAKEN]
         existing.email = email_value
         existing.password_hash = PasswordHasher().hash(password)
+        # Повторное приглашение — штатный сброс доступа: прежние сессии
+        # ученика завершаются той же транзакцией (аудит run-1, low).
+        delete_student_sessions(db, invite.student_id)
     else:
         if email_taken(db, email_value):
             return [ERROR_EMAIL_TAKEN]
@@ -101,6 +106,28 @@ def register_by_invite(
             )
         )
 
-    invite.used_at = utcnow()
-    db.commit()
+    # Погашение атомарное («только если ещё не погашен»): гонка двух
+    # одновременных регистраций по одной ссылке успешной делает не более
+    # одной — проигравшая не находит строку и откатывается (аудит run-1,
+    # low). Присваивание `invite.used_at = …` не дало бы такой гарантии:
+    # оба потока успевают пройти перечитку `used_at is None`.
+    consumed = db.execute(
+        update(StudentCabinetInvite)
+        .where(
+            StudentCabinetInvite.token == invite.token,
+            StudentCabinetInvite.used_at.is_(None),
+        )
+        .values(used_at=utcnow())
+    )
+    if consumed.rowcount != 1:
+        db.rollback()
+        return [ERROR_LINK_INVALID]
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # UNIQUE-индексы (email, login) как страховка гонки: сообщение
+        # то же, что у предварительной проверки.
+        db.rollback()
+        return [ERROR_EMAIL_TAKEN]
     return []

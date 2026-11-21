@@ -8,6 +8,7 @@ UTF-8 с BOM и разделитель «;» — файл открывается
 import csv
 from io import StringIO
 
+from app.common.services.csv_safe import safe_csv_cell
 from app.stats.services.presentation import hours_label, week_rate_label
 from app.stats.services.student_rows import ACTIVITY_LABELS
 from app.student.services.presentation import (
@@ -36,7 +37,13 @@ CSV_HEADERS = (
 
 
 def students_csv_text(rows: list[dict], tutor) -> str:
-    """CSV-текст списка учеников; BOM добавляется вызывающей стороной записи."""
+    """CSV-текст списка учеников; BOM добавляется вызывающей стороной записи.
+
+    Текстовые колонки (имя, email, телефон) нейтрализуются: имя попадает
+    сюда из анонимной заявки публичной записи, и ячейка с «=» исполнялась
+    бы таблицей как формула (аудит run-1, low). Числовые колонки не
+    нейтрализуются — отрицательный баланс легален.
+    """
     buffer = StringIO(newline="")
     writer = csv.writer(buffer, delimiter=";")
     writer.writerow(CSV_HEADERS)
@@ -44,7 +51,7 @@ def students_csv_text(rows: list[dict], tutor) -> str:
         student = row["student"]
         writer.writerow(
             [
-                student_full_name(student),
+                safe_csv_cell(student_full_name(student)),
                 tutor.name,
                 status_label(student.status),
                 ACTIVITY_LABELS.get(row["activity"], ""),
@@ -54,8 +61,8 @@ def students_csv_text(rows: list[dict], tutor) -> str:
                 hours_label(row["hours_week"]),
                 short_date_label(row["last_lesson_at"], tutor),
                 next_lesson_label(row["next_at"], tutor),
-                student.email or "",
-                student.phone or "",
+                safe_csv_cell(student.email or ""),
+                safe_csv_cell(student.phone or ""),
                 short_date_label(student.created_at, tutor),
             ]
         )

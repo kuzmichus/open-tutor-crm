@@ -290,3 +290,200 @@ def test_upcoming_lessons_limited(client, lesson_factory, student_factory):
     with _db() as db:
         rows = upcoming_lessons(db, student_id)
     assert len(rows) == UPCOMING_LIMIT
+
+
+# --------------------------------------------------------------------------
+# Отзыв сессий кабинета и атомарное погашение токена (аудит run-1, low)
+# --------------------------------------------------------------------------
+
+
+def test_reinvite_revokes_existing_student_sessions(pending_invite):
+    """Регистрация поверх существующего входа удаляет его сессии.
+
+    Аудит run-1 (low): «повторное приглашение» — штатный сброс доступа;
+    держатель прежней cookie не должен оставаться аутентифицированным.
+    """
+    tutor_id, student_id, token = pending_invite
+
+    with _db() as db:
+        db.add(
+            StudentAccess(
+                student_id=student_id,
+                login="old@example.com",
+                email="old@example.com",
+                password_hash=PasswordHasher().hash("пароль-старый"),
+            )
+        )
+        db.commit()
+    with _db() as db:
+        create_session(db, student_id)
+
+    invite = _fresh_invite(token)
+    with _db() as db:
+        assert register_by_invite(db, invite, "new@example.com", "пароль-новый") == []
+
+    with _db() as db:
+        assert db.query(StudentSession).count() == 0
+
+
+def test_register_by_invite_loses_race_returns_invalid(pending_invite, monkeypatch):
+    """Гонка двух регистраций: проигравшая не находит токен и откатывается.
+
+    Аудит run-1 (low): присваивание `invite.used_at = …` без предиката
+    пропускало две успешные регистрации по одной ссылке (пароль писал
+    последний). Атомарный UPDATE «только если не погашен» возвращает
+    rowcount=0 проигравшей транзакции: откат, недействительная ссылка,
+    вход не создан. Гонка имитируется через перехват `email_taken` —
+    сервис сам вызывает его между перечиткой и погашением; «победитель»
+    коммитит погашение в этом окне.
+    """
+    import app.cabinet.services.registration as reg
+    from app.tutor.services.clock import utcnow
+    from sqlalchemy import update as sa_update
+
+    tutor_id, student_id, token = pending_invite
+
+    def winner_consumes_first(db, email, *, exclude_student_id=""):
+        # Другой запрос успел погасить токен и закоммититься до нашего
+        # погашения; email при этом свободен — False как у настоящего хелпера.
+        db.execute(
+            sa_update(StudentCabinetInvite)
+            .where(StudentCabinetInvite.token == token)
+            .values(used_at=utcnow())
+        )
+        db.commit()
+        return False
+
+    monkeypatch.setattr(reg, "email_taken", winner_consumes_first)
+
+    invite = _fresh_invite(token)
+    with _db() as db:
+        assert register_by_invite(db, invite, "winner@example.com", "пароль-новый") == [
+            reg.ERROR_LINK_INVALID
+        ]
+
+    # Откат проигравшей транзакции: вход не создан; погашение победителя
+    # пережило чужой rollback.
+    with _db() as db:
+        assert (
+            db.scalars(
+                select(StudentAccess).where(
+                    StudentAccess.student_id == student_id
+                )
+            ).all()
+            == []
+        )
+        row = db.scalars(
+            select(StudentCabinetInvite).where(
+                StudentCabinetInvite.token == token
+            )
+        ).one()
+        assert row.used_at is not None
+
+
+def test_archive_student_revokes_cabinet_sessions(client, tutor_factory, student_factory):
+    """Архивирование ученика удаляет его сессии кабинета в той же транзакции.
+
+    Аудит run-1 (low): отозванный (архивный) принципал иначе сохранял
+    чтение собственного кабинета до истечения TTL.
+    """
+    from app.cabinet.services.sessions import get_student_id as student_session_id
+
+    tutor_id = tutor_factory(email="archive-revoke@example.com", password="Секретный-Пароль-1")
+    student_id = student_factory(tutor_id=tutor_id)
+    with _db() as db:
+        create_session(db, student_id)
+
+    client.post(
+        "/tutor/login",
+        data={"email": "archive-revoke@example.com", "password": "Секретный-Пароль-1"},
+        follow_redirects=False,
+    )
+    response = client.post(
+        f"/tutor/students/{student_id}/archive", follow_redirects=False
+    )
+    assert response.status_code == 303
+
+    with _db() as db:
+        assert db.query(StudentSession).count() == 0
+
+
+def test_manual_password_change_revokes_cabinet_sessions(
+    client, tutor_factory, student_factory
+):
+    """Смена пароля входа вручную завершает сессии ученика.
+
+    Аудит run-1 (low): смена пароля — стандартное отзывающее действие.
+    """
+    tutor_id = tutor_factory(email="access-revoke@example.com", password="Секретный-Пароль-1")
+    student_id = student_factory(tutor_id=tutor_id)
+    with _db() as db:
+        db.add(
+            StudentAccess(
+                student_id=student_id,
+                login="revoke_user",  # ручной логин: латиница/цифры/«_»
+                email="revoke@example.com",
+                password_hash=PasswordHasher().hash("пароль-старый"),
+            )
+        )
+        db.commit()
+    with _db() as db:
+        create_session(db, student_id)
+
+    client.post(
+        "/tutor/login",
+        data={"email": "access-revoke@example.com", "password": "Секретный-Пароль-1"},
+        follow_redirects=False,
+    )
+    response = client.post(
+        f"/tutor/students/{student_id}/access",
+        data={"login": "revoke_user", "password": "пароль-новый"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with _db() as db:
+        assert db.query(StudentSession).count() == 0
+
+
+def test_contact_reinvite_revokes_contact_sessions(
+    tutor_factory, student_factory, contact_factory
+):
+    """Регистрация контакта поверх входа удаляет его сессии (симметрично ученику)."""
+    from app.cabinet.models.contact_access import ContactAccess
+    from app.cabinet.models.contact_invite import ContactCabinetInvite
+    from app.cabinet.services.contact_invites import (
+        create_invite as create_contact_invite,
+    )
+    from app.cabinet.services.contact_registration import register_by_invite as register_contact
+    from app.cabinet.services.contact_sessions import create_session as create_contact_session
+
+    tutor_id = tutor_factory()
+    contact_id = contact_factory(tutor_id=tutor_id)
+    with _db() as db:
+        create_contact_invite(db, tutor_id, contact_id)
+        invite = db.scalars(
+            select(ContactCabinetInvite).where(
+                ContactCabinetInvite.contact_id == contact_id
+            )
+        ).first()
+    with _db() as db:
+        assert register_contact(db, invite, "parent@example.com", "пароль-пароль") == []
+    with _db() as db:
+        create_contact_session(db, contact_id)
+
+    # Повторное приглашение и регистрация поверх входа.
+    with _db() as db:
+        create_contact_invite(db, tutor_id, contact_id)
+        invite = db.scalars(
+            select(ContactCabinetInvite).where(
+                ContactCabinetInvite.contact_id == contact_id
+            )
+        ).first()
+    with _db() as db:
+        assert register_contact(db, invite, "parent@example.com", "пароль-новый") == []
+
+    from app.cabinet.models.contact_session import ContactSession
+
+    with _db() as db:
+        assert db.query(ContactSession).count() == 0

@@ -405,3 +405,43 @@ def test_unknown_tab_falls_back_to_overview(client, tutor_factory):
     response = client.get("/tutor/stats?tab=bogus")
     assert response.status_code == 200
     assert "Выручка на час" in response.text
+
+
+def test_students_csv_neutralizes_formula_prefixes(
+    client, tutor_factory, student_factory, lesson_factory, operation_factory
+):
+    """Имя из заявки с префиксом формулы нейтрализуется в CSV (аудит run-1, low).
+
+    Имя ученика попадает в базу из анонимной заявки публичной записи:
+    ячейка с «=» исполнялась бы Excel/LibreOffice как формула. Текстовые
+    колонки (имя, email, телефон) получают апостроф-префикс; числовые
+    (отрицательный баланс) остаются как есть.
+    """
+    from app.common.services.csv_safe import safe_csv_cell
+
+    tutor_id = _login(client, tutor_factory)
+
+    payload = "=HYPERLINK(http://evil.example;ПРИЗ)"
+    injected = student_factory(tutor_id=tutor_id, first_name=payload, status="active")
+    operation_factory(student_id=injected, amount=1200, occurred_at=utcnow())
+
+    debtor = student_factory(tutor_id=tutor_id, first_name="Должник", status="active")
+    # Списание (kind='lesson') даёт отрицательный баланс: платёж не вносился.
+    operation_factory(student_id=debtor, kind="lesson", amount=700, occurred_at=utcnow())
+
+    body = client.get("/tutor/stats/students.csv").content.decode("utf-8-sig")
+    assert f"'{payload}" in body  # имя обезврежено апострофом
+    assert "-700" in body  # отрицательный баланс не тронут
+    assert "'-700" not in body
+
+
+def test_safe_csv_cell_prefixes():
+    """Хелпер нейтрализует префиксы формул и не трогает прочие значения."""
+    from app.common.services.csv_safe import safe_csv_cell
+
+    assert safe_csv_cell("=cmd") == "'=cmd"
+    assert safe_csv_cell("+7 999") == "'+7 999"
+    assert safe_csv_cell("@import") == "'@import"
+    assert safe_csv_cell("\tтаб") == "'\tтаб"
+    assert safe_csv_cell("Аня") == "Аня"
+    assert safe_csv_cell("") == ""

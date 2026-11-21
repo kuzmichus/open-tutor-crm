@@ -53,5 +53,8 @@ def apply_to_series(db: Session, series_id: str, data: dict) -> int:
         for field in fields:
             if field in data:
                 setattr(lesson, field, data[field])
-    db.commit()
+    # Без коммита: вьюха фиксирует уроки серии и синхронизацию списаний
+    # одним коммитом (контракт `update_lesson` / `sync_lesson_charges`).
+    # Промежуточный коммит при отказе пересчёта оставлял счёт
+    # противоречащим урокам (аудит run-1, low).
     return len(lessons)

@@ -961,3 +961,36 @@ def test_calendar_workday_isolation(client, tutor_factory):
         mine = db.get(TutorSettings, _tutor_by_email("workday-mine@example.com").id)
         assert mine.workday_start == "09:00"
         assert mine.workday_end == "18:00"
+
+
+def test_security_password_change_revokes_sessions(client):
+    """Смена пароля в профиле завершает все сессии (OWASP ASVS 3.3.3).
+
+    Аудит run-1 (medium): держатель cookie, захваченной до ротации,
+    иначе оставался бы аутентифицированным до истечения TTL (7 дней).
+    """
+    from app.tutor.models.tutor_session import TutorSession
+
+    _login(client)
+    old_cookie = client.cookies.get("tutor_session")
+    assert old_cookie
+
+    response = client.post(
+        "/tutor/profile/security",
+        data={
+            "email": "profile-user@example.com",
+            "new_password": "Новый-Пароль-2",
+            "new_password_confirm": "Новый-Пароль-2",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        assert db.query(TutorSession).count() == 0
+
+    # Прежняя cookie больше не аутентифицирует: редирект на вход.
+    client.cookies.set("tutor_session", old_cookie)
+    page = client.get("/tutor/students", follow_redirects=False)
+    assert page.status_code == 303
+    assert page.headers["location"].startswith("/tutor/login")

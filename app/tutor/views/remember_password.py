@@ -64,18 +64,25 @@ def _render(request: Request, db: Session, error: str | None, message: str | Non
     )
 
 
-def _reset_url(request: Request, token: str) -> str:
-    """Абсолютная ссылка на страницу нового пароля.
+def _reset_url(token: str) -> str:
+    """Ссылка на страницу нового пароля.
 
-    `APP_BASE_URL` важнее `request.base_url`: за прокси адрес запроса может
-    быть `http://` и внутренним хостом, а ссылка в письме должна вести на
-    внешний адрес приложения.
+    Домен ссылки — только конфигурация (`APP_BASE_URL`): Host запроса
+    контролирует отправитель, и ссылка в письме не должна указывать на его
+    сайт (аудит run-1, medium). Без конфигурации возвращаем путь без домена
+    — получатель письма не уводится на домен из заголовка запроса, а владелец
+    видит в логе подсказку настроить `APP_BASE_URL`.
     """
     path = f"/tutor/reset-password?key={token}"
     base = settings.app_base_url.strip()
     if base:
         return base.rstrip("/") + path
-    return str(request.base_url).rstrip("/") + path
+    logger.warning(
+        "APP_BASE_URL не задан: ссылка сброса отправлена без домена — %s. "
+        "Задайте APP_BASE_URL, чтобы ссылки писем были кликабельными.",
+        path,
+    )
+    return path
 
 
 @router.get("/tutor/remember-password", response_class=HTMLResponse)
@@ -112,7 +119,17 @@ def remember_password_submit(
         )
 
     token = _reset.create(db, tutor.id)
-    link = _reset_url(request, token)
+    if token is None:
+        # Лимит активных ключей достигнут: новый не создаём и письмо не
+        # шлём — навязчивая рассылка владельцу невозможна (аудит run-1).
+        # Ответ тот же нейтральный: ограничение не раскрывает аккаунт.
+        if not with_mail:
+            logger.warning(
+                "Достигнут лимит активных ключей восстановления для %s", email_clean
+            )
+        return _render(request, db, error=None, message=_NEUTRAL_SENT if with_mail else _MAIL_OFF)
+
+    link = _reset_url(token)
 
     if not with_mail:
         # Ссылка не показывается в браузере: её забирает владелец сервера из

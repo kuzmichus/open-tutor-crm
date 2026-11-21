@@ -5,10 +5,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.common.access import is_cross_site
 from app.database import get_db
 from app.templating import templates
 from app.tutor.models.tutor import Tutor
-from app.tutor.services.password_hasher import PasswordHasher
+from app.tutor.services.password_hasher import PasswordHasher, verify_dummy
 from app.tutor.services.registration_mode import is_first_run, registration_open
 from app.tutor.services.sessions import SessionService, set_session_cookie
 
@@ -68,12 +69,25 @@ def login_submit(
     password: str = Form(""),
     db: Session = Depends(get_db),
 ):
-    """Проверяет пароль и открывает сессию (cookie)."""
+    """Проверяет пароль и открывает сессию (cookie).
+
+    Кросс-сайтовый POST отклоняется до любой проверки учётных данных
+    (login CSRF), ответ — как у неверных данных. На промахе поиска email
+    PBKDF2 всё равно исполняется против фиктивного хеша: время ответа не
+    раскрывает существование аккаунта (аудит run-1, low).
+    """
+    if is_cross_site(request):
+        return _render(request, db, error=INVALID_CREDENTIALS)
+
     tutor = db.scalars(
         select(Tutor).where(Tutor.email == email.strip())
     ).one_or_none()
 
-    if tutor is None or not _hasher.verify(password, tutor.password_hash):
+    if tutor is None:
+        verify_dummy(password)
+        return _render(request, db, error=INVALID_CREDENTIALS)
+
+    if not _hasher.verify(password, tutor.password_hash):
         return _render(request, db, error=INVALID_CREDENTIALS)
 
     token = _sessions.create(db, tutor.id)

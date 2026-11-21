@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.common.responses import is_htmx
+from app.cabinet.services.sessions import delete_student_sessions
 from app.database import get_db
 from app.student.services.access import get_owned_student, require_tutor_id
 from app.student.services.credentials import get_access, save_access
@@ -32,6 +33,9 @@ async def student_access_save(
     form = await request.form()
     login = str(form.get("login", ""))
     password = str(form.get("password", ""))
+    # Существующий вход фиксируется до сохранения: смена пароля определяется
+    # по нему (пустой пароль означает «оставить старый» и не отзывает сессии).
+    had_access = get_access(db, student.id) is not None
 
     errors = save_access(db, student.id, login, password)
     if errors:
@@ -51,6 +55,11 @@ async def student_access_save(
             status_code=200,
         )
 
+    if password and had_access:
+        # Смена пароля вручную завершает сессии ученика (аудит run-1, low):
+        # держатель прежней cookie не остаётся аутентифицированным после
+        # отзыва доступа. Та же транзакция, коммит ниже.
+        delete_student_sessions(db, student.id)
     db.commit()
 
     if not is_htmx(request):

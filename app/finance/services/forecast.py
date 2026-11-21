@@ -39,6 +39,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.common.services.csv_safe import safe_csv_cell
 from app.common.services.tutor_time import (
     local_day_bounds,
     now_local,
@@ -610,11 +611,14 @@ def forecast_csv(context: dict) -> str:
     lines.append("")
     lines.append("По ученикам — календарь;Занятий;Сумма")
     for row in context["calendar_rows"]:
-        lines.append(f"{row['name']};{row['count']};{row['total']}")
+        lines.append(f"{safe_csv_cell(row['name'])};{row['count']};{row['total']}")
 
     lines.append("")
     lines.append("Не в расписании;Ожидание;Сумма")
     for row in context["unscheduled_rows"]:
-        lines.append(f"{row['name']};{row['detail']};{row['amount_value']}")
+        # `name` — имя ученика (приходит и из анонимной заявки), `detail`
+        # построено сервером и префиксом формулы быть не может; суммы —
+        # числовые колонки, отрицательные легальны и не трогаются.
+        lines.append(f"{safe_csv_cell(row['name'])};{row['detail']};{row['amount_value']}")
 
     return "\ufeff" + "\n".join(lines) + "\n"

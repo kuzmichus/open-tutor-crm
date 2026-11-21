@@ -224,19 +224,59 @@ def test_email_mode_failure_does_not_reveal_account(client, mail_enabled, monkey
     assert KEY_RE.search(response.text) is None
 
 
-def test_email_mode_link_uses_request_base_when_no_app_base_url(
-    client, mail_enabled, monkeypatch
+def test_email_mode_link_without_app_base_url_has_no_host(
+    client, mail_enabled, monkeypatch, caplog
 ):
-    """Без APP_BASE_URL ссылка строится из адреса запроса."""
+    """Без APP_BASE_URL ссылка состоит из пути: Host запроса не используется.
+
+    Аудит run-1 (medium): Host контролирует отправитель, ссылка в письме
+    не должна указывать на его домен. Домен письма — только APP_BASE_URL.
+    """
     from app.config import settings
 
     monkeypatch.setattr(settings, "app_base_url", "")
     _make_tutor(client)
-    client.post("/tutor/remember-password", data={"email": "reset-user@example.com"})
+    with caplog.at_level("WARNING", logger="mail"):
+        client.post(
+            "/tutor/remember-password",
+            data={"email": "reset-user@example.com"},
+            headers={"Host": "attacker.example"},
+        )
+
+    url = mail_enabled[0]["reset_url"]
+    assert "attacker.example" not in url
+    assert url.startswith("/tutor/reset-password?key=")
+    assert "APP_BASE_URL" in caplog.text
+
+
+def test_email_mode_link_ignores_foreign_host_header(
+    client, mail_enabled
+):
+    """При заданном APP_BASE_URL Host запроса игнорируется целиком."""
+    _make_tutor(client)
+    client.post(
+        "/tutor/remember-password",
+        data={"email": "reset-user@example.com"},
+        headers={"Host": "attacker.example"},
+    )
 
     assert mail_enabled[0]["reset_url"].startswith(
-        "http://testserver/tutor/reset-password?key="
+        "https://crm.example.com/tutor/reset-password?key="
     )
+    assert "attacker.example" not in mail_enabled[0]["reset_url"]
+
+
+def test_reset_limit_caps_pending_keys(client):
+    """Лимит активных ключей: пятый создаётся, шестой — нет (аудит run-1, low)."""
+    from app.tutor.services.password_reset import MAX_PENDING_PER_TUTOR
+
+    _make_tutor(client)
+    for _ in range(MAX_PENDING_PER_TUTOR + 1):
+        client.post(
+            "/tutor/remember-password", data={"email": "reset-user@example.com"}
+        )
+    with SessionLocal() as db:
+        assert db.query(PasswordResetToken).count() == MAX_PENDING_PER_TUTOR
 
 
 def test_email_mode_invalid_email_sends_nothing(client, mail_enabled):

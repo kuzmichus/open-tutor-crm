@@ -57,6 +57,18 @@ class SessionService:
         db.execute(delete(TutorSession).where(TutorSession.token == token))
         db.commit()
 
+    def revoke_all(self, db: Session, tutor_id: str) -> None:
+        """Отзывает все сессии репетитора; без коммита (его делает вьюха).
+
+        Ротация пароля (смена в профиле, сброс по ключу) обязана завершать
+        сессии, выданные до неё (OWASP ASVS 3.3.3): держатель ранее
+        захваченной cookie иначе остаётся аутентифицированным до истечения
+        TTL (аудит run-1, medium). Вызов — в той же транзакции, что новый
+        `password_hash`; текущая сессия тоже отзывается: ротация выполняется
+        именно ради отключения всех выданных cookie.
+        """
+        db.execute(delete(TutorSession).where(TutorSession.tutor_id == tutor_id))
+
     def get_tutor_id_from_request(self, db: Session, request: Request) -> str | None:
         """id репетитора по cookie текущего запроса; None — нет живой сессии."""
         return self.get_tutor_id(db, request.cookies.get(COOKIE_NAME))

@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.common.responses import is_htmx
+from app.cabinet.services.sessions import delete_student_sessions
 from app.database import get_db
 from app.student.services.access import get_owned_student, require_tutor_id
 from app.student.services.list_metrics import attach_card_metrics
@@ -29,7 +30,14 @@ def archive_student(
     активным, любой другой — архивным. Данные и контакты не меняются.
     """
     student = get_owned_student(db, student_id, tutor_id)
+    was_active = student.status != "archived"
     student.status = "active" if student.status == "archived" else "archived"
+    if was_active:
+        # Архивирование отзывает доступ: сессии кабинета удаляются в той же
+        # транзакции, иначе архивный ученик оставался бы аутентифицированным
+        # до истечения TTL (аудит run-1, low). Возврат из архива сессий не
+        # выдаёт — логин архивного отклоняется на форме входа.
+        delete_student_sessions(db, student.id)
     db.commit()
 
     if not is_htmx(request):

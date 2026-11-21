@@ -434,8 +434,8 @@ def lesson_form_context(
     )
 
     if lesson is not None:
-        student_name = _target_student_name(db, lesson.student_id)
-        group_name = _target_group_name(db, lesson.group_id)
+        student_name = _target_student_name(db, lesson.student_id, tutor.id)
+        group_name = _target_group_name(db, lesson.group_id, tutor.id)
         student_id = lesson.student_id
         group_id = lesson.group_id
         action = f"/tutor/lessons/{lesson.id}"
@@ -445,8 +445,8 @@ def lesson_form_context(
     else:
         student_id = data.get("student_id") if data else None
         group_id = data.get("group_id") if data else None
-        student_name = _target_student_name(db, student_id)
-        group_name = _target_group_name(db, group_id)
+        student_name = _target_student_name(db, student_id, tutor.id)
+        group_name = _target_group_name(db, group_id, tutor.id)
         action = "/tutor/lessons"
         title = "Новый урок"
         subtitle = ""
@@ -500,15 +500,28 @@ def lesson_form_context(
     }
 
 
-def _target_student_name(db: Session, student_id: str | None) -> str:
+def _target_student_name(db: Session, student_id: str | None, tutor_id: str) -> str:
+    """Имя ученика цели; выборка только по записям репетитора.
+
+    Re-render формы при ошибке резолвит цель из присланных данных:
+    без фильтра по `tutor_id` известный UUID чужого ученика показал бы
+    его имя (аудит run-1, low). С фильтром чужой UUID неотличим от
+    несуществующего — имя рендерится пустым.
+    """
     if not student_id:
         return ""
-    student = db.get(Student, student_id)
+    student = db.scalars(
+        select(Student).where(Student.id == student_id, Student.tutor_id == tutor_id)
+    ).one_or_none()
     return student_full_name(student) if student else ""
 
 
-def _target_group_name(db: Session, group_id: str | None) -> str:
+def _target_group_name(db: Session, group_id: str | None, tutor_id: str) -> str:
+    """Название группы цели; выборка только по записям репетитора — см.
+    `_target_student_name` (аудит run-1, low)."""
     if not group_id:
         return ""
-    group = db.get(Group, group_id)
+    group = db.scalars(
+        select(Group).where(Group.id == group_id, Group.tutor_id == tutor_id)
+    ).one_or_none()
     return group.name if group else ""

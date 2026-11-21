@@ -8,7 +8,7 @@
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.tutor.models.password_reset_token import PasswordResetToken
@@ -17,12 +17,32 @@ from app.tutor.services.clock import as_utc, utcnow
 TOKEN_BYTES = 32
 TTL = timedelta(hours=24)
 
+# Анонимная форма создания ключей не ограничивалась: каждый POST вставлял
+# строку и (при SMTP) отправлял письмо (аудит run-1, low). Потолок активных
+# ключей на аккаунт ограничивает и рост таблицы, и навязчивую рассылку.
+MAX_PENDING_PER_TUTOR = 5
+
 
 class PasswordResetService:
     """Создание, проверка и погашение ключей восстановления пароля."""
 
-    def create(self, db: Session, tutor_id: str) -> str:
-        """Создаёт ключ и возвращает его значение для ссылки."""
+    def create(self, db: Session, tutor_id: str) -> str | None:
+        """Создаёт ключ и возвращает его значение для ссылки.
+
+        Активных (не использованных и не истёкших) ключей у аккаунта не
+        может быть больше `MAX_PENDING_PER_TUTOR`: при достижении потолка
+        новый не создаётся, вьюха отвечает тем же нейтральным текстом.
+        `None` — лимит достигнут.
+        """
+        pending = db.scalar(
+            select(func.count()).select_from(PasswordResetToken).where(
+                PasswordResetToken.tutor_id == tutor_id,
+                PasswordResetToken.used_at.is_(None),
+                PasswordResetToken.expires_at > utcnow(),
+            )
+        )
+        if pending >= MAX_PENDING_PER_TUTOR:
+            return None
         token = PasswordResetToken(
             tutor_id=tutor_id,
             token=secrets.token_urlsafe(TOKEN_BYTES),
@@ -50,10 +70,20 @@ class PasswordResetService:
             return None
         return row.tutor_id
 
-    def consume(self, db: Session, token: str) -> None:
-        """Помечает ключ использованным (в одной транзакции со сменой пароля)."""
-        db.execute(
+    def consume(self, db: Session, token: str) -> bool:
+        """Гасит ключ в одной транзакции со сменой пароля; True — погашен.
+
+        Погашение атомарное («только если ещё не погашен»): гонка двух
+        одновременных сбросов по одному ключу сменяет пароль не более
+        одного раза — проигравшая транзакция откатывается вьюхой и
+        показывает недействительную ссылку (аудит run-1, low).
+        """
+        result = db.execute(
             update(PasswordResetToken)
-            .where(PasswordResetToken.token == token)
+            .where(
+                PasswordResetToken.token == token,
+                PasswordResetToken.used_at.is_(None),
+            )
             .values(used_at=utcnow())
         )
+        return result.rowcount == 1

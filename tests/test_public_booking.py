@@ -668,3 +668,37 @@ def test_rate_limit_key_does_not_store_slot_or_client():
     assert len(key) == 64
     assert "slot-123" not in key
     assert "10.0.0.1" not in key
+
+
+def test_rate_limit_survives_user_agent_rotation(client, tutor_factory, slot_factory):
+    """Ротация User-Agent не обнуляет лимит (аудит run-1, low).
+
+    Ключ лимита строится из адреса сокета: поле, контролируемое клиентом
+    целиком, не должно давать бесконечный перебор попыток.
+    """
+    from app.booking.models.booking_attempt import BOOKING_ATTEMPT_LIMIT
+
+    tutor_id = tutor_factory(email="public-limit-ua@example.com")
+    slot_id = slot_factory(tutor_id, datetime(2027, 10, 12, 10, 0, tzinfo=UTC))
+    data = {
+        "slot_id": slot_id,
+        "name": "Мария",
+        "contact": "+7 999 000-00-00",
+    }
+
+    # Первая заявка проходит; остальные до лимита считаются с разными UA.
+    first = client.post(
+        f"/s/{tutor_id}/book", data=data, headers={"User-Agent": "Bot/1"}
+    )
+    assert "Заявка отправлена!" in first.text
+    for n in range(BOOKING_ATTEMPT_LIMIT - 1):
+        client.post(
+            f"/s/{tutor_id}/book", data=data, headers={"User-Agent": f"Bot/{n + 2}"}
+        )
+
+    # Новый User-Agent на каждый запрос не открывает новый лимит.
+    for n in range(2):
+        response = client.post(
+            f"/s/{tutor_id}/book", data=data, headers={"User-Agent": f"Rotated/{n}"}
+        )
+        assert "Слишком много заявок подряд" in response.text

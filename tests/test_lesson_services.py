@@ -537,6 +537,8 @@ def test_mass_update_applies_common_fields_to_all_lessons(
                 "price": 1500,
             },
         )
+        # Сервис не коммитит: коммит делает вьюха. Здесь роль вьюхи — тест.
+        db.commit()
 
     assert touched == 3
     with SessionLocal() as db:
@@ -588,6 +590,7 @@ def test_mass_update_ignores_per_lesson_fields(tutor_factory, student_factory):
                 "note": "Общая заметка",
             },
         )
+        db.commit()  # сервис без коммита: коммит — роль вьюхи
 
     with SessionLocal() as db:
         saved_lesson = db.query(Lesson).first()
@@ -611,6 +614,7 @@ def test_mass_update_does_not_touch_other_series(tutor_factory, student_factory)
 
     with SessionLocal() as db:
         apply_to_series(db, series_id, {"price": 999, "student_id": student_id})
+        db.commit()  # сервис без коммита: коммит — роль вьюхи
 
     with SessionLocal() as db:
         other = {

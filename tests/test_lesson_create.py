@@ -581,3 +581,41 @@ def test_new_lesson_form_ignores_invalid_settings_duration(owner, client):
     page = client.get("/tutor/lessons/new").text
 
     assert _selected_duration(page) == "60"
+
+
+def test_create_error_rerender_hides_foreign_target_name(
+    owner, client, tutor_factory, student_factory, group_factory
+):
+    """Re-render при ошибке не раскрывает имя чужой цели (аудит run-1, low).
+
+    Форма повторно отрисовывается с присланными значениями: резолв имени
+    цели обязан фильтровать по репетитору — чужой UUID неотличим от
+    несуществующего, имя рендерится пустым.
+    """
+    stranger = tutor_factory(email="stranger-form@example.com", password=PASSWORD)
+    foreign_student = student_factory(tutor_id=stranger, first_name="Секретное", last_name="ИмяФамилия")
+    foreign_group = group_factory(tutor_id=stranger, name="Секретная группа")
+
+    response = client.post(
+        "/tutor/lessons",
+        # Ошибка валидации (цель неизвестна владельцу) — форма переотрисовывается.
+        data=_form(str(foreign_student), duration_min="80"),
+        headers=HTMX,
+    )
+    assert response.status_code == 200
+    assert "Секретное ИмяФамилия" not in response.text
+
+    response = client.post(
+        "/tutor/lessons",
+        data=_form("", type="group", group_id=str(foreign_group), duration_min="80"),
+        headers=HTMX,
+    )
+    assert "Секретная группа" not in response.text
+
+    # Контроль: несуществующий UUID рендерится так же (не различимы).
+    response = client.post(
+        "/tutor/lessons",
+        data=_form("00000000-0000-0000-0000-000000000000", duration_min="80"),
+        headers=HTMX,
+    )
+    assert response.status_code == 200

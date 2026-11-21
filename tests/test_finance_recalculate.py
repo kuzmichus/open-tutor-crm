@@ -19,6 +19,7 @@ from app.finance.services.recalculate import (
     recalculate,
 )
 from app.group.models.group import Group
+from app.group.models.group_member import GroupMember
 from app.lesson.models.lesson import Lesson
 
 
@@ -116,6 +117,49 @@ def test_recalculate_does_not_rewrite_existing_amount(student_factory, group_fac
 
     charges = _charges(student_id)
     assert [charge.amount for charge in charges] == [1200]
+
+
+def test_recalculate_keeps_charge_of_completed_group_lesson_after_leaving(
+    student_factory, group_factory, group_member_factory
+):
+    """Списание проведённого группового урока переживает выход из группы.
+
+    Аудит run-1 (medium): состав группы текущий, истории членства нет —
+    исчезнувший участник раньше был неотличим от «урока не было», и
+    пересчёт стирал его списание. Удаляется только списание урока,
+    который действительно не проведён.
+    """
+    group_id = group_factory(price_per_lesson=1200)
+    student_id = student_factory(tutor_id=_group_tutor(group_id))
+    group_member_factory(group_id=group_id, student_id=student_id)
+    with SessionLocal() as session:
+        lesson = _lesson(session, group_id=group_id, price=None)
+
+    tutor_id = _tutor_of(student_id)
+    with SessionLocal() as session:
+        assert recalculate(session, tutor_id, student_id) == 1
+
+    # Штатный выход из группы: строка членства удаляется физически (design D7).
+    with SessionLocal() as session:
+        member = session.scalars(
+            select(GroupMember).where(
+                GroupMember.group_id == group_id,
+                GroupMember.student_id == student_id,
+            )
+        ).one()
+        session.delete(member)
+        session.commit()
+
+    with SessionLocal() as session:
+        assert recalculate(session, tutor_id, student_id) == 0
+
+    charges = _charges(student_id)
+    assert [charge.amount for charge in charges] == [1200]
+    assert charges[0].lesson_id == lesson.id
+    assert balance_for(student_id) == -1200
+
+    with SessionLocal() as session:
+        assert session.get(Lesson, lesson.id).status == "completed"
 
 
 def test_recalculate_removes_charge_of_planned_lesson(student_factory):

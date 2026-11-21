@@ -7,7 +7,8 @@
 Уроки группы уходят каскадом вместе с ней, а вместе с уроками — строки
 `calendar_events`. Поэтому события в Google удаляются **до** удаления
 группы: после каскада их id уже не узнать, и события остались бы в
-календаре навсегда (design D7).
+календаре навсегда (design D7). Файлы ДЗ уроков удаляются там же до
+каскада — метаданные `files` и объекты хранилища каскад не трогает.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -18,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.common.access import require_tutor_id
 from app.common.responses import is_htmx
 from app.database import get_db
+from app.files.services.removal import delete_homework_files
 from app.gcalendar.services.sync import delete_lesson_event
 from app.group.services.access import get_owned_group
 from app.group.services.group_writer import delete_group
@@ -41,8 +43,15 @@ def delete_group_view(
 
     # Уроки группы собираются до удаления: каскад снесёт и их, и строки
     # соответствий — события в Google надо удалить первыми (design D7).
-    for lesson in _group_lessons(db, group_id):
+    lessons = _group_lessons(db, group_id)
+    for lesson in lessons:
         delete_lesson_event(db, tutor, lesson)
+
+    # Файлы ДЗ уроков группы удаляются до каскада: каскад снимает строки
+    # ДЗ и связки, но не метаданные `files` и не объекты хранилища — без
+    # явного удаления они остались бы навсегда (аудит run-1, low). Тот же
+    # порядок, что у одиночного урока и серии (lesson_remover).
+    delete_homework_files(db, [lesson.id for lesson in lessons])
 
     delete_group(db, group)
 

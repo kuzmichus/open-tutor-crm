@@ -211,3 +211,30 @@ def test_new_password_never_leaked(client):
     key = _setup(client)
     response = client.get(f"/tutor/reset-password?key={key}")
     assert PASSWORD not in response.text
+
+
+def test_reset_revokes_existing_sessions(client):
+    """Сброс по ключу завершает все сессии репетитора (OWASP ASVS 3.3.3).
+
+    Аудит run-1 (medium): ротация пароля — ожидаемое remedial-действие,
+    поэтому сессии, выданные до неё, обязаны отозваться той же транзакцией.
+    """
+    from app.tutor.models.tutor_session import TutorSession
+    from app.tutor.services.sessions import SessionService
+
+    key = _setup(client)
+    with SessionLocal() as db:
+        tutor = db.query(Tutor).filter_by(email="reset-user@example.com").one()
+        cookie_token = SessionService().create(db, tutor.id)
+    client.cookies.set("tutor_session", cookie_token)
+
+    response = _submit(client, key, NEW_PASSWORD, follow_redirects=False)
+    assert response.status_code == 303
+
+    with SessionLocal() as db:
+        assert db.query(TutorSession).count() == 0
+
+    client.cookies.set("tutor_session", cookie_token)
+    page = client.get("/tutor/students", follow_redirects=False)
+    assert page.status_code == 303
+    assert page.headers["location"].startswith("/tutor/login")

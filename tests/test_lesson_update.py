@@ -831,3 +831,36 @@ def test_move_route_does_not_shadow_static_lesson_routes(
     )
     assert moved.status_code == 200
     assert moved.headers["HX-Trigger"] == "lesson-saved"
+
+
+def test_edit_series_failure_keeps_series_uncommitted(
+    owner, client, student_factory, monkeypatch
+):
+    """Отказ пересчёта списаний не оставляет коммита у уроков серии.
+
+    Аудит run-1 (low): `apply_to_series` коммитил внутри себя — при отказе
+    последующего `sync_lesson_charges` счёт оставался противоречащим
+    урокам. Теперь единственный коммит делает вьюха после пересчёта:
+    падение пересчёта откатывает и уроки серии.
+    """
+    import app.lesson.views.update as update_view
+    from app.finance.services.charges import sync_lesson_charges
+
+    student = student_factory(tutor_id=owner)
+    _, lesson_ids = _insert_series(owner, student_id=student, count=3)
+    original_types = [_lesson(lesson_id)["type"] for lesson_id in lesson_ids]
+
+    def failing_sync(db, lesson, **kwargs):
+        raise RuntimeError("симулированный отказ пересчёта")
+
+    monkeypatch.setattr(update_view, "sync_lesson_charges", failing_sync)
+    # TestClient пробрасывает необработанное исключение: коммита быть не могло.
+    with pytest.raises(RuntimeError):
+        client.post(
+            f"/tutor/lessons/{lesson_ids[0]}",
+            data=_update_form(student, type="trial", series_all="1"),
+            headers=HTMX,
+        )
+
+    for lesson_id, original in zip(lesson_ids, original_types):
+        assert _lesson(lesson_id)["type"] == original

@@ -60,6 +60,17 @@ def delete_session(db: Session, token: str | None) -> None:
     db.commit()
 
 
+def delete_student_sessions(db: Session, student_id: str) -> None:
+    """Отзывает все сессии ученика; без коммита (его делает вызывающий).
+
+    Ревокация при отзыве доступа: архивирование ученика, смена пароля
+    входа вручную и регистрация поверх существующего входа завершают
+    его сессии (аудит run-1, low) — иначе отозванный доступ остаётся
+    аутентифицированным до истечения TTL.
+    """
+    db.execute(delete(StudentSession).where(StudentSession.student_id == student_id))
+
+
 def get_student_id_from_request(db: Session, request: Request) -> str | None:
     """id ученика по cookie текущего запроса; None — нет живой сессии."""
     return get_student_id(db, request.cookies.get(COOKIE_NAME))

@@ -61,6 +61,16 @@ def delete_session(db: Session, token: str | None) -> None:
     db.commit()
 
 
+def delete_contact_sessions(db: Session, contact_id: str) -> None:
+    """Отзывает все сессии контакта; без коммита (его делает вызывающий).
+
+    Ревокация при сбросе доступа: регистрация по приглашению поверх
+    существующего входа меняет пароль и завершает его сессии
+    (аудит run-1, low) — как у ученика и репетитора.
+    """
+    db.execute(delete(ContactSession).where(ContactSession.contact_id == contact_id))
+
+
 def get_contact_id_from_request(db: Session, request: Request) -> str | None:
     """id контакта по cookie текущего запроса; None — нет живой сессии."""
     return get_contact_id(db, request.cookies.get(COOKIE_NAME))

@@ -405,3 +405,16 @@ def test_forecast_partial_refresh_endpoint(
     assert 'id="finance-operations"' in partial
     assert "Итого за месяц" in partial
     assert "Аня" in partial
+
+
+def test_forecast_csv_neutralizes_formula_prefix_in_name(
+    client, tutor_factory, student_factory, lesson_factory
+):
+    """Имя ученика с префиксом формулы обезврежено в CSV прогноза (аудит run-1, low)."""
+    tutor_id = _login(client, tutor_factory)
+    student = student_factory(tutor_id=tutor_id, first_name="=формула-заявки")
+    lesson_factory(student_id=student, price=1000, status="planned",
+                   starts_at=_next_month_start())
+
+    text = client.get("/tutor/finance/forecast.csv?month=next").content.decode("utf-8-sig")
+    assert "'=формула-заявки" in text

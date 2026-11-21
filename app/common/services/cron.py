@@ -33,6 +33,8 @@ from app.lesson.services.auto_complete import auto_complete_finished_lessons
 from app.messenger.services.birthday_digest import notify_birthday_digest
 from app.messenger.services.daily_digest import run_daily_digests
 from app.messenger.services.lesson_reminders import run_lesson_reminders
+from app.cabinet.services.retention import cleanup_expired as cleanup_cabinet_sessions
+from app.tutor.services.retention import cleanup_expired as cleanup_tutor_sessions
 
 if TYPE_CHECKING:  # только для аннотации: циклический импорт не нужен
     from sqlalchemy.orm import Session
@@ -66,6 +68,11 @@ TASKS: list[tuple[str, TaskCallable]] = [
     # правит изменившиеся и удаляет осиротевшие (design D12). Ручной путь
     # синхронизирует сразу, задание догоняет то, что не прошло из-за сети.
     ("gcalendar.reconcile", reconcile_all),
+    # Retention: истёкшие сессии и ключи восстановления не удалялись никогда —
+    # таблицы росли бессрочно (аудит run-1, low). Удаление по «сейчас»,
+    # поэтому наложение прогонов безопасно.
+    ("tutor.retention", cleanup_tutor_sessions),
+    ("cabinet.retention", cleanup_cabinet_sessions),
 ]
 
 
