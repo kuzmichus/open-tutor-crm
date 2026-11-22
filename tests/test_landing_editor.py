@@ -168,6 +168,27 @@ def test_editor_page_is_standalone(client, owner):
     assert "/static/landing-auth.js" not in page
 
 
+def test_editor_canvas_fills_viewport_below_bar(client, owner):
+    """Канвас занимает остаток вьюпорта, а не всю высоту окна.
+
+    Ядро GrapesJS применяет опцию `height` инлайн-стилем на контейнер
+    (`c.css('height', …)`) и по умолчанию подставляет `'900px'`. Инлайн
+    перебивал правило `#gjs { height: calc(100vh - …) }`: канвас получал
+    высоту окна целиком, документ вырастал на высоту панели и появлялся
+    вертикальный скролл. Поэтому `height` в init пустой, а высота задаётся
+    только в CSS — через общую переменную с панелью.
+    """
+    page = client.get("/tutor/landing/editor").text
+
+    assert "--editor-bar-height: 56px" in page
+    assert "height: var(--editor-bar-height)" in page
+    assert "height: calc(100vh - var(--editor-bar-height))" in page
+    # Пустая строка отключает инлайн-высоту из ядра.
+    assert "height: ''" in page
+    assert "height: '100%'" not in page
+    assert "height: '900px'" not in page
+
+
 def test_editor_payload_extracts_body_and_first_style(client, owner):
     """В редактор попадают тело без скриптов и только первый `<style>`."""
     payload = _draft_payload(client.get("/tutor/landing/editor"))

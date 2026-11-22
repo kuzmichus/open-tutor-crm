@@ -25,6 +25,16 @@
             margin: 0;
         }
 
+        /*
+          Высота верхней панели вынесена в переменную: канвас занимает
+          остаток вьюпорта, поэтому значения в двух правилах обязаны
+          совпадать. Если поменять только одно, документ станет выше
+          экрана и появится вертикальная прокрутка.
+        */
+        :root {
+            --editor-bar-height: 56px;
+        }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
                 "Helvetica Neue", Arial, sans-serif;
@@ -36,7 +46,7 @@
             display: flex;
             align-items: center;
             gap: 16px;
-            height: 56px;
+            height: var(--editor-bar-height);
             padding: 0 20px;
             box-sizing: border-box;
             background: #ffffff;
@@ -96,8 +106,16 @@
             color: #c62828;
         }
 
+        /*
+          Канвас занимает весь остаток вьюпорта под панелью. Высоту задаём
+          только здесь, а в init передаём пустой `height`: ядро GrapesJS
+          применяет эту опцию инлайн-стилем на контейнер
+          (`c.css('height', …)`), и инлайн перебил бы правило ниже — #gjs
+          стал бы 100% от body (900px при окне 900px), документ вырос бы на
+          высоту панели и появился бы вертикальный скролл.
+        */
         #gjs {
-            height: calc(100vh - 56px);
+            height: calc(100vh - var(--editor-bar-height));
         }
     </style>
 </head>
@@ -154,7 +172,14 @@
 
             var editor = grapesjs.init({
                 container: '#gjs',
-                height: '100%',
+                // Высота задана в CSS (`#gjs`), а не опцией: ядро применяет
+                // `height` инлайн-стилем на контейнер (`c.css('height', …)`),
+                // и любое непустое значение перебило бы правило из <style>.
+                // По умолчанию ядро подставляет '900px' — тогда канвас выше
+                // остатка вьюпорта и страница получает вертикальную
+                // прокрутку. Пустая строка отключает инлайн-стиль (проверка
+                // в ядре: `if (config.height) {…}`).
+                height: '',
                 components: draft.body,
                 style: draft.css,
                 // Иконки Font Awesome подключены тегом <link> выше, локально.
