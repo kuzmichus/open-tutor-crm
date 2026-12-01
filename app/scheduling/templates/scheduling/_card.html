@@ -1,8 +1,9 @@
 {# Карточка черновика. Контекст: option = {draft, member_count}.
 
    Карточка — кликабельная ссылка на черновик (зона меню — отдельная,
-   как у группы). Меню содержит только удаление: редактирование черновика
-   открывается с его страницы. Двухшаговое подтверждение без системного
+   как у группы). Меню содержит редактирование и удаление: правка
+   параметров открывается модалкой прямо из списка, не требуя перехода
+   на страницу черновика. Двухшаговое подтверждение без системного
    диалога: первый клик переводит пункт в «Точно удалить?», второй
    отправляет POST — ответ подменяет сетку. #}
 {% set draft = option.draft %}
@@ -23,6 +24,18 @@
                 <i data-lucide="ellipsis"></i>
             </button>
             <div class="schedule-card__menu-list" role="menu" x-show="open" x-cloak>
+                {# Ссылка, а не кнопка: без JS hx-get не сработает, а переход
+                   по href откроет полноценную страницу формы. #}
+                <a class="schedule-card__menu-item"
+                   href="/tutor/schedules/{{ draft.id }}/edit"
+                   role="menuitem"
+                   hx-get="/tutor/schedules/{{ draft.id }}/edit"
+                   hx-target="#modal"
+                   hx-swap="innerHTML"
+                   @click="open = false">
+                    <i data-lucide="settings"></i>
+                    Редактировать
+                </a>
                 <button class="schedule-card__menu-item schedule-card__menu-item--danger"
                         type="button" role="menuitem"
                         x-show="!confirming"

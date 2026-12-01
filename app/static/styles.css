@@ -3543,6 +3543,9 @@
     box-shadow: var(--shadow-card);
   }
 
+  /* Пункт меню — и кнопка, и ссылка (редактирование открывается обычным
+     переходом, если htmx ещё не загрузился): у ссылки убираем подчёркивание
+     и приводим цвет к пункту-кнопке. */
   .schedule-card__menu-item {
     display: flex;
     align-items: center;
@@ -3556,6 +3559,7 @@
     font: inherit;
     font-size: var(--text-sm);
     text-align: left;
+    text-decoration: none;
     cursor: pointer;
 
     &:hover { background: var(--accent); }

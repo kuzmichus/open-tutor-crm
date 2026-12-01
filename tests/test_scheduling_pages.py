@@ -120,6 +120,25 @@ def test_card_shows_name_params_and_members(owner, client):
     assert "Точно удалить? Состав и интервалы тоже удалятся" in response.text
 
 
+def test_card_menu_has_edit_item(owner, client):
+    """Меню карточки: «Редактировать» открывает модалку, «Удалить» — рядом.
+
+    Редактирование доступно прямо из списка: иначе из списка его не
+    вызвать, не заходя в карточку черновика.
+    """
+    _create_draft(client, name="Правка из меню")
+    draft_id = _draft_id_by_name("Правка из меню")
+    page = client.get("/tutor/schedules").text
+
+    menu = page[page.index('role="menu"') :]
+    assert "Редактировать" in menu
+    assert f'href="/tutor/schedules/{draft_id}/edit"' in menu
+    assert f'hx-get="/tutor/schedules/{draft_id}/edit"' in menu
+    assert "Удалить" in menu
+    # Пункт редактирования стоит до удаления: опасное действие — последним.
+    assert menu.index("Редактировать") < menu.index("Удалить")
+
+
 def test_list_partial_returns_cards(owner, client):
     _create_draft(client, name="Из партиала")
     response = client.get("/tutor/schedules/list")
@@ -314,6 +333,34 @@ def test_modal_form_has_native_submit(owner, client):
     response = client.get("/tutor/schedules/new", headers={"HX-Request": "true"})
     assert 'method="post"' in response.text
     assert 'action="/tutor/schedules"' in response.text
+
+
+def test_draft_form_lets_server_validate(owner, client):
+    """Проверки формы — серверные: браузер не блокирует отправку.
+
+    С `required`/`type="number"` пустое название и мусор в составе
+    останавливались бы до запроса, и вместо сообщения формы человек видел
+    бы пузырёк «Please fill out this field». Поэтому у формы `novalidate`,
+    а числовые поля — текстовые с `inputmode="numeric"`: значение «abc»
+    доходит до сервера и получает своё сообщение.
+    """
+    for markup in (
+        client.get("/tutor/schedules/new", headers={"HX-Request": "true"}).text,
+        client.get("/tutor/schedules/new").text,
+    ):
+        assert "novalidate" in markup
+        assert "required" not in markup
+        assert 'type="number"' not in markup
+        for field in ("min_members", "max_members", "lessons_per_week"):
+            assert f'name="{field}"' in markup
+            assert f'inputmode="numeric"' in markup
+
+
+def test_garbage_members_reach_server_and_get_message(owner, client):
+    """«abc» в составе — сообщение о целом числе, а не пузырёк браузера."""
+    response = _create_draft(client, name="Мусор из формы", min_members="abc")
+    assert "Минимальный состав — целое число." in response.text
+    assert "Укажите минимальный состав группы." not in response.text
 
 
 def test_new_draft_form_without_js_is_full_page(owner, client):
