@@ -1,0 +1,80 @@
+{# Панель интервалов черновика: список и добавление строкой.
+
+   Контекст: draft, intervals, interval_form (weekday, start, end),
+   interval_errors.
+
+   Добавление — обычная форма с `input[type=time]` (точность до минуты):
+   успех возвращает партиал списка, ошибка — эту же панель с сообщением
+   и введёнными значениями. Редактирования нет: изменить = удалить и
+   добавить. #}
+<section class="schedule-block" aria-labelledby="draft-intervals-title">
+    <div class="schedule-block__head">
+        <h2 class="schedule-block__title" id="draft-intervals-title">
+            Интервалы
+        </h2>
+    </div>
+
+    {% for message in interval_errors %}
+    <p class="error" role="alert">{{ message }}</p>
+    {% endfor %}
+
+    {% if intervals %}
+    <ul class="schedule-list">
+        {% for interval in intervals %}
+        <li class="schedule-row">
+            <div class="schedule-row__main">
+                <span class="schedule-row__name">
+                    {{ schedule_interval_label(interval) }}
+                </span>
+            </div>
+            <form method="post"
+                  action="/tutor/schedules/{{ draft.id }}/intervals/{{ interval.id }}/delete"
+                  hx-post="/tutor/schedules/{{ draft.id }}/intervals/{{ interval.id }}/delete"
+                  hx-target="#draft-intervals"
+                  hx-swap="innerHTML">
+                <button class="btn btn--ghost btn--sm" type="submit">
+                    <i data-lucide="x"></i>
+                    Убрать
+                </button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="schedule-empty">Интервалов пока нет — добавьте день и время.</p>
+    {% endif %}
+
+    <form class="schedule-interval-form"
+          method="post"
+          action="/tutor/schedules/{{ draft.id }}/intervals"
+          hx-post="/tutor/schedules/{{ draft.id }}/intervals"
+          hx-target="#draft-intervals"
+          hx-swap="innerHTML">
+        <label class="schedule-interval-form__field">
+            <span class="label">День</span>
+            <select class="input input--sm" name="weekday" required>
+                <option value="">—</option>
+                {% for label in schedule_weekdays %}
+                <option value="{{ loop.index0 }}"
+                        {% if interval_form.weekday == loop.index0|string %}selected{% endif %}>
+                    {{ label }}
+                </option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="schedule-interval-form__field">
+            <span class="label">С</span>
+            <input class="input input--sm" type="time" name="start"
+                   value="{{ interval_form.start }}" required>
+        </label>
+        <label class="schedule-interval-form__field">
+            <span class="label">До</span>
+            <input class="input input--sm" type="time" name="end"
+                   value="{{ interval_form.end }}" required>
+        </label>
+        <button class="btn btn--outline btn--sm" type="submit">
+            <i data-lucide="plus"></i>
+            Добавить
+        </button>
+    </form>
+</section>

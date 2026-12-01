@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ draft.name }} — Составление расписания{% endblock %}
+
+{# Пикер учеников (Alpine.data `schedulingPicker`) приклеен к мгновенному
+   POST добавления. Скрипт идёт до alpine.min.js (см. `{% block head %}`). #}
+{% block head %}
+    <script src="/static/scheduling.js" defer></script>
+{% endblock %}
+
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            {% include "_notice_banner.html" %}
+
+            <p class="schedule-back">
+                <a href="/tutor/schedules">← К расписанию</a>
+            </p>
+
+            <div class="page-header page-header--row">
+                <div>
+                    <h1>{{ draft.name }}</h1>
+                    <p>{{ schedule_params_label(draft) }}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button class="btn btn--outline" type="button"
+                            hx-get="/tutor/schedules/{{ draft.id }}/edit"
+                            hx-target="#modal"
+                            hx-swap="innerHTML">
+                        <i data-lucide="settings"></i>
+                        Изменить параметры
+                    </button>
+                    {# Двухшаговое удаление с отдельной страницы: ответ — 303
+                       на список (без подмены сетки). При наличии учеников
+                       текст предупреждает о каскаде состава и интервалов. #}
+                    <div class="schedule-delete" x-data="{ confirming: false }">
+                        <button class="btn btn--destructive" type="button"
+                                x-show="!confirming"
+                                @click="confirming = true">
+                            <i data-lucide="trash-2"></i>
+                            Удалить
+                        </button>
+                        <form method="post" action="/tutor/schedules/{{ draft.id }}/delete"
+                              x-show="confirming" x-cloak>
+                            <button class="btn btn--destructive" type="submit">
+                                <i data-lucide="trash-2"></i>
+                                {% if members %}
+                                Точно удалить? Состав и интервалы тоже удалятся
+                                {% else %}
+                                Точно удалить?
+                                {% endif %}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <div class="schedule-layout">
+                {# Список учеников: мгновенные добавление и удаление. #}
+                <div id="draft-members" class="schedule-layout__panel"
+                     hx-get="/tutor/schedules/{{ draft.id }}/members"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_members.html" %}
+                </div>
+
+                {# Список интервалов: добавление строкой и удаление. #}
+                <div id="draft-intervals" class="schedule-layout__panel"
+                     hx-get="/tutor/schedules/{{ draft.id }}/intervals"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_intervals.html" %}
+                </div>
+            </div>
+
+            <div id="modal"></div>
+        </div>
+    </main>
+{% endblock %}

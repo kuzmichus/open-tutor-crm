@@ -1,0 +1,16 @@
+{# Партиал сетки черновиков: используется страницей списка и htmx-ответом
+   после создания или удаления черновика. Контекст: options, total. #}
+{% if options %}
+    {% for option in options %}
+        {% include "scheduling/_card.html" %}
+    {% endfor %}
+{% else %}
+    <div class="empty-state">
+        <i data-lucide="calendar-days"></i>
+        <p class="empty-state__title">Черновиков пока нет</p>
+        <p class="empty-state__text">
+            Создайте первый черновик — соберите учеников и окна, а движок
+            подберёт расписание.
+        </p>
+    </div>
+{% endif %}
