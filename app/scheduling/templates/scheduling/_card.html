@@ -4,9 +4,7 @@
    как у группы). Меню содержит только удаление: редактирование черновика
    открывается с его страницы. Двухшаговое подтверждение без системного
    диалога: первый клик переводит пункт в «Точно удалить?», второй
-   отправляет POST — ответ подменяет сетку. При наличии учеников текст
-   подтверждения дополнительно предупреждает, что состав и интервалы
-   удалятся. #}
+   отправляет POST — ответ подменяет сетку. #}
 {% set draft = option.draft %}
 <article class="schedule-card" id="schedule-card-{{ draft.id }}">
     <div class="schedule-card__head">
@@ -32,22 +30,18 @@
                     <i data-lucide="trash-2"></i>
                     Удалить
                 </button>
+                {# Пояснение о каскаде — всегда: состав мог измениться с
+                   момента отрисовки карточки (мгновенные действия другой
+                   вкладки), и текст обязан честно предупреждать. #}
                 <button class="schedule-card__menu-item schedule-card__menu-item--danger"
                         type="button" role="menuitem"
                         x-show="confirming" x-cloak
-                        {% if option.member_count %}
-                        title="Вместе с черновиком удалятся ученики и интервалы"
-                        {% endif %}
                         hx-post="/tutor/schedules/{{ draft.id }}/delete"
                         hx-target="#schedules-grid"
                         hx-swap="innerHTML"
                         @click="open = false; confirming = false">
                     <i data-lucide="trash-2"></i>
-                    {% if option.member_count %}
                     Точно удалить? Состав и интервалы тоже удалятся
-                    {% else %}
-                    Точно удалить?
-                    {% endif %}
                 </button>
             </div>
         </div>

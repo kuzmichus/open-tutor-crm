@@ -26,21 +26,30 @@
             </p>
 
             <div class="page-header page-header--row">
-                <div>
-                    <h1>{{ draft.name }}</h1>
-                    <p>{{ schedule_params_label(draft) }}</p>
+                {# Шапка обновляется сервером по `schedule-saved` вместе с
+                   панелями: после правки параметров название и строка
+                   параметров не остаются прежними до перезагрузки. #}
+                <div id="draft-header"
+                     hx-get="/tutor/schedules/{{ draft.id }}/header"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_header.html" %}
                 </div>
                 <div class="flex items-center gap-2">
-                    <button class="btn btn--outline" type="button"
-                            hx-get="/tutor/schedules/{{ draft.id }}/edit"
-                            hx-target="#modal"
-                            hx-swap="innerHTML">
+                    {# Ссылка, а не кнопка: без JS hx-get не сработает, а
+                       переход по href откроет страницу формы. #}
+                    <a class="btn btn--outline"
+                       href="/tutor/schedules/{{ draft.id }}/edit"
+                       hx-get="/tutor/schedules/{{ draft.id }}/edit"
+                       hx-target="#modal"
+                       hx-swap="innerHTML">
                         <i data-lucide="settings"></i>
                         Изменить параметры
-                    </button>
+                    </a>
                     {# Двухшаговое удаление с отдельной страницы: ответ — 303
-                       на список (без подмены сетки). При наличии учеников
-                       текст предупреждает о каскаде состава и интервалов. #}
+                       на список (без подмены сетки). Пояснение о каскаде —
+                       всегда: состав мог измениться с момента отрисовки
+                       страницы, и условие по нему было бы нечестным. #}
                     <div class="schedule-delete" x-data="{ confirming: false }">
                         <button class="btn btn--destructive" type="button"
                                 x-show="!confirming"
@@ -52,11 +61,7 @@
                               x-show="confirming" x-cloak>
                             <button class="btn btn--destructive" type="submit">
                                 <i data-lucide="trash-2"></i>
-                                {% if members %}
                                 Точно удалить? Состав и интервалы тоже удалятся
-                                {% else %}
-                                Точно удалить?
-                                {% endif %}
                             </button>
                         </form>
                     </div>

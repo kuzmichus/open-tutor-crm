@@ -9,6 +9,7 @@
 - `GET /tutor/schedules/{draft_id}` — страница черновика;
 - `GET /tutor/schedules/{draft_id}/edit` — модалка редактирования;
 - `POST /tutor/schedules/{draft_id}` — сохранение полей;
+- `GET /tutor/schedules/{draft_id}/header` — партиал шапки;
 - `POST /tutor/schedules/{draft_id}/delete` — удаление;
 - `GET /tutor/schedules/{draft_id}/members` — партиал состава;
 - `POST /tutor/schedules/{draft_id}/members` — добавление ученика;
@@ -26,6 +27,7 @@ from fastapi import APIRouter
 from app.scheduling.views import (
     create_draft,
     delete_draft,
+    draft_header,
     draft_page,
     edit_draft,
     index,
@@ -50,6 +52,7 @@ router.include_router(create_draft.router)
 router.include_router(draft_page.router)
 router.include_router(edit_draft.router)
 router.include_router(update_draft.router)
+router.include_router(draft_header.router)
 router.include_router(delete_draft.router)
 router.include_router(member_panel.router)
 router.include_router(member_create.router)
