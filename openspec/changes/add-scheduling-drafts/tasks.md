@@ -93,3 +93,5 @@
 
 - [x] 6.1 `openspec/specs/scheduling/spec.md` — требования и сценарии.
 - [x] 6.2 Delta-спека change'а (`specs/scheduling/spec.md`, ADDED).
+- [x] 6.3 `README.md` (раздел «Возможности») и `CHANGELOG.md` (`[Unreleased]`):
+  краткое описание раздела «Расписание» и его границ для пользователя.
