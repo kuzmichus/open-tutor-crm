@@ -40,7 +40,26 @@ REASON_LABELS = {
 }
 
 # Дни недели: 0 — понедельник … 6 — воскресенье (как `date.weekday()`).
-WEEKDAY_LABELS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+# Константа общая (`app/common/services/weekdays.py`): её показывают
+# несколько модулей, а здесь она остаётся для обратной совместимости —
+# существующие импорты не ломаются.
+from app.common.services.weekdays import (  # noqa: E402
+    MAX_WEEKDAY,
+    MIN_WEEKDAY,
+    WEEKDAY_LABELS,
+    weekday_is_valid,
+)
+
+__all__ = [
+    "DAYOFF_REASON",
+    "MAX_WEEKDAY",
+    "MIN_WEEKDAY",
+    "PERIOD_REASONS",
+    "REASON_LABELS",
+    "UNAVAILABILITY_MODES",
+    "WEEKDAY_LABELS",
+    "weekday_is_valid",
+]
 
 
 class TutorUnavailability(Base):
