@@ -28,13 +28,16 @@
                     <p>Черновики подбора окон для групповых занятий</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button class="btn btn--primary" type="button"
-                            hx-get="/tutor/schedules/new"
-                            hx-target="#modal"
-                            hx-swap="innerHTML">
+                    {# Ссылка, а не кнопка: без JS hx-get не сработает, а
+                       переход по href откроет полноценную страницу формы. #}
+                    <a class="btn btn--primary"
+                       href="/tutor/schedules/new"
+                       hx-get="/tutor/schedules/new"
+                       hx-target="#modal"
+                       hx-swap="innerHTML">
                         <i data-lucide="plus"></i>
                         Новый черновик
-                    </button>
+                    </a>
                 </div>
             </div>
 
