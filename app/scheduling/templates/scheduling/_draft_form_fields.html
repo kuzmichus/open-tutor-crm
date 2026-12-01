@@ -6,10 +6,19 @@
    нет htmx-атрибутов (на странице нет контейнера `#modal`, а отправку
    делает обычный POST), а «Отмена» — ссылка на `cancel_url`: Alpine-
    действие на странице без JS недоступно. В модалке htmx шлёт POST в
-   `#modal`, а «Отмена» закрывает компонент (`open = false`). #}
+   `#modal`, а «Отмена» закрывает компонент (`open = false`).
+
+   `novalidate`: проверки — серверные (диапазоны состава, длительность из
+   закрытого списка, min ≤ max). Браузерная валидация останавливала бы
+   отправку до запроса, и человек видел бы пузырёк «Please fill out this
+   field» вместо сообщения формы. Числовые поля поэтому `type="text"` с
+   `inputmode="numeric"`: `type="number"` не хранит мусор («abc» молча
+   становится пустым), а сервер обязан получить введённое и ответить
+   «Минимальный состав — целое число.». #}
 <form class="modal-form"
       method="post"
       action="{{ action }}"
+      novalidate
       {% if not standalone %}
       hx-post="{{ action }}"
       hx-target="#modal"
@@ -29,22 +38,22 @@
         <div class="field">
             <label class="label" for="schedule-name">Название черновика *</label>
             <input class="input" id="schedule-name" type="text" name="name"
-                   value="{{ form.name }}" required maxlength="100">
+                   value="{{ form.name }}" maxlength="100">
         </div>
 
         <div class="schedule-form-row">
             <div class="field">
                 <label class="label" for="schedule-min-members">Мин. состав</label>
-                <input class="input" id="schedule-min-members" type="number"
-                       name="min_members" min="1" max="10" step="1"
-                       value="{{ form.min_members }}" required>
+                <input class="input" id="schedule-min-members" type="text"
+                       name="min_members" inputmode="numeric" autocomplete="off"
+                       value="{{ form.min_members }}">
                 <p class="form-hint">Индикатор полноты: сколько учеников нужно для занятия.</p>
             </div>
             <div class="field">
                 <label class="label" for="schedule-max-members">Макс. состав</label>
-                <input class="input" id="schedule-max-members" type="number"
-                       name="max_members" min="1" max="10" step="1"
-                       value="{{ form.max_members }}" required>
+                <input class="input" id="schedule-max-members" type="text"
+                       name="max_members" inputmode="numeric" autocomplete="off"
+                       value="{{ form.max_members }}">
                 <p class="form-hint">Целевой размер группы при разбиении.</p>
             </div>
         </div>
@@ -52,7 +61,7 @@
         <div class="schedule-form-row">
             <div class="field">
                 <label class="label" for="schedule-duration">Длительность занятия</label>
-                <select class="input" id="schedule-duration" name="duration_min" required>
+                <select class="input" id="schedule-duration" name="duration_min">
                     {% for minutes in durations %}
                     <option value="{{ minutes }}"
                             {% if form.duration_min == minutes|string %}selected{% endif %}>
@@ -63,9 +72,9 @@
             </div>
             <div class="field">
                 <label class="label" for="schedule-lessons">Занятий в неделю</label>
-                <input class="input" id="schedule-lessons" type="number"
-                       name="lessons_per_week" min="1" max="7" step="1"
-                       value="{{ form.lessons_per_week }}" required>
+                <input class="input" id="schedule-lessons" type="text"
+                       name="lessons_per_week" inputmode="numeric" autocomplete="off"
+                       value="{{ form.lessons_per_week }}">
             </div>
         </div>
     </div>

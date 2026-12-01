@@ -44,15 +44,19 @@
     <p class="schedule-empty">Интервалов пока нет — добавьте день и время.</p>
     {% endif %}
 
+    {# Без `required`: проверки — серверные, и браузерная валидация
+       останавливала бы запрос до него, оставляя человека без сообщения
+       формы. Незаполненный день/время сервер называет по имени. #}
     <form class="schedule-interval-form"
           method="post"
           action="/tutor/schedules/{{ draft.id }}/intervals"
           hx-post="/tutor/schedules/{{ draft.id }}/intervals"
           hx-target="#draft-intervals"
-          hx-swap="innerHTML">
+          hx-swap="innerHTML"
+          novalidate>
         <label class="schedule-interval-form__field">
             <span class="label">День</span>
-            <select class="input input--sm" name="weekday" required>
+            <select class="input input--sm" name="weekday">
                 <option value="">—</option>
                 {% for label in schedule_weekdays %}
                 <option value="{{ loop.index0 }}"
@@ -65,12 +69,12 @@
         <label class="schedule-interval-form__field">
             <span class="label">С</span>
             <input class="input input--sm" type="time" name="start"
-                   value="{{ interval_form.start }}" required>
+                   value="{{ interval_form.start }}">
         </label>
         <label class="schedule-interval-form__field">
             <span class="label">До</span>
             <input class="input input--sm" type="time" name="end"
-                   value="{{ interval_form.end }}" required>
+                   value="{{ interval_form.end }}">
         </label>
         <button class="btn btn--outline btn--sm" type="submit">
             <i data-lucide="plus"></i>
