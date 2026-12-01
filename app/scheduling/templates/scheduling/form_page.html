@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} — Составление расписания{% endblock %}
+
+{# Полноценная страница формы черновика для запросов без JS: без Alpine
+   контейнер `#modal` пуст, поэтому форма отдаётся как обычная страница
+   с сайдбаром и заголовком. Успех отвечает 303 на страницу-источник
+   (`cancel_url`), ошибка — этой же страницей с сообщениями. #}
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            <p class="schedule-back">
+                <a href="{{ cancel_url }}">← Назад</a>
+            </p>
+
+            <div class="schedule-form-page">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <div>
+                            <h1 id="schedule-form-title">{{ title }}</h1>
+                            <p class="modal-subtitle">{{ subtitle }}</p>
+                        </div>
+                    </div>
+
+                    {# standalone=True приходит из вьюхи: «Отмена» — ссылка,
+                       htmx-атрибуты у формы отсутствуют. #}
+                    {% include "scheduling/_draft_form_fields.html" %}
+                </div>
+            </div>
+        </div>
+    </main>
+{% endblock %}

@@ -2,18 +2,23 @@
 
 Успех закрывает модалку событием `schedule-saved`; сетка списка
 перезапрашивается. На странице черновика то же событие перезапрашивает
-обе панели (состав и интервалы) — поля могли повлиять на подписи.
+шапку и обе панели (состав и интервалы) — поля могли повлиять на
+подписи.
+
+Ошибка отдаёт ту же форму: htmx получает фрагмент для `#modal`, запрос
+без JS — полноценную страницу формы с сообщениями.
 """
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
-from app.common.responses import saved_response
+from app.common.responses import is_htmx, saved_response
 from app.database import get_db
 from app.scheduling.services.access import get_owned_schedule_draft, require_tutor_id
 from app.scheduling.services.draft_form import form_from_data, parse_draft_form
 from app.scheduling.services.draft_writer import update_draft
+from app.scheduling.services.page_context import page_context
 from app.scheduling.services.panel_context import (
     EDIT_DRAFT_TITLE,
     draft_form_context,
@@ -31,7 +36,7 @@ def _form_response(
     data: dict,
     errors: list[str],
 ) -> HTMLResponse:
-    """Повторная отрисовка модалки редактирования с ошибками."""
+    """Повторная отрисовка формы редактирования с ошибками."""
     context = draft_form_context(
         db,
         tutor_id,
@@ -41,8 +46,18 @@ def _form_response(
         subtitle=draft.name,
         errors=errors,
         draft=draft,
+        cancel_url=f"/tutor/schedules/{draft.id}",
     )
-    return templates.TemplateResponse(request, "scheduling/_draft_form.html", context)
+    if is_htmx(request):
+        return templates.TemplateResponse(
+            request, "scheduling/_draft_form.html", context
+        )
+    # Страница без JS: форма на месте модалки, «Отмена» — ссылка.
+    return templates.TemplateResponse(
+        request,
+        "scheduling/form_page.html",
+        page_context(db, tutor_id, standalone=True, **context),
+    )
 
 
 @router.post("/tutor/schedules/{draft_id}", response_class=HTMLResponse)

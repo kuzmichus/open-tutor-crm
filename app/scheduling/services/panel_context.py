@@ -36,8 +36,14 @@ def draft_form_context(
     subtitle: str,
     errors: list[str] | None = None,
     draft: ScheduleDraft | None = None,
+    cancel_url: str = "/tutor/schedules",
 ) -> dict:
-    """Контекст модалки создания/редактирования черновика."""
+    """Контекст модалки создания/редактирования черновика.
+
+    `cancel_url` — страница, с которой модалку открыли: ссылка
+    «Закрыть без сохранения» работает и без JS, когда Alpine-кнопки
+    отмены недоступны.
+    """
     return {
         "form": form,
         "errors": errors or [],
@@ -46,6 +52,7 @@ def draft_form_context(
         "subtitle": subtitle,
         "draft": draft,
         "durations": LESSON_DURATIONS,
+        "cancel_url": cancel_url,
     }
 
 
@@ -98,3 +105,13 @@ def draft_page_context(
         draft, intervals=list_intervals(db, draft.id)
     )
     return {**members, **intervals}
+
+
+def draft_header_context(draft: ScheduleDraft) -> dict:
+    """Контекст шапки карточки черновика: название и строка параметров.
+
+    Шапка — партиал: после сохранения полей событие `schedule-saved`
+    перезапрашивает её вместе с панелями, иначе название и параметры
+    оставались бы прежними до перезагрузки страницы.
+    """
+    return {"draft": draft}

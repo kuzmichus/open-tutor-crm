@@ -1,0 +1,81 @@
+{# Поля формы черновика — общие для модалки (JS) и страницы (без JS).
+
+   Контекст: form, errors, action, durations, cancel_url, standalone.
+
+   `standalone` — форма отрисована страницей, а не в модалке. Тогда у неё
+   нет htmx-атрибутов (на странице нет контейнера `#modal`, а отправку
+   делает обычный POST), а «Отмена» — ссылка на `cancel_url`: Alpine-
+   действие на странице без JS недоступно. В модалке htmx шлёт POST в
+   `#modal`, а «Отмена» закрывает компонент (`open = false`). #}
+<form class="modal-form"
+      method="post"
+      action="{{ action }}"
+      {% if not standalone %}
+      hx-post="{{ action }}"
+      hx-target="#modal"
+      hx-swap="innerHTML"
+      {% endif %}>
+    <div class="modal-body">
+        {% if errors %}
+        <div class="error" role="alert">
+            <ul>
+                {% for message in errors %}
+                <li>{{ message }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
+        <div class="field">
+            <label class="label" for="schedule-name">Название черновика *</label>
+            <input class="input" id="schedule-name" type="text" name="name"
+                   value="{{ form.name }}" required maxlength="100">
+        </div>
+
+        <div class="schedule-form-row">
+            <div class="field">
+                <label class="label" for="schedule-min-members">Мин. состав</label>
+                <input class="input" id="schedule-min-members" type="number"
+                       name="min_members" min="1" max="10" step="1"
+                       value="{{ form.min_members }}" required>
+                <p class="form-hint">Индикатор полноты: сколько учеников нужно для занятия.</p>
+            </div>
+            <div class="field">
+                <label class="label" for="schedule-max-members">Макс. состав</label>
+                <input class="input" id="schedule-max-members" type="number"
+                       name="max_members" min="1" max="10" step="1"
+                       value="{{ form.max_members }}" required>
+                <p class="form-hint">Целевой размер группы при разбиении.</p>
+            </div>
+        </div>
+
+        <div class="schedule-form-row">
+            <div class="field">
+                <label class="label" for="schedule-duration">Длительность занятия</label>
+                <select class="input" id="schedule-duration" name="duration_min" required>
+                    {% for minutes in durations %}
+                    <option value="{{ minutes }}"
+                            {% if form.duration_min == minutes|string %}selected{% endif %}>
+                        {{ minutes }} мин
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label class="label" for="schedule-lessons">Занятий в неделю</label>
+                <input class="input" id="schedule-lessons" type="number"
+                       name="lessons_per_week" min="1" max="7" step="1"
+                       value="{{ form.lessons_per_week }}" required>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-actions">
+        {% if standalone %}
+        <a class="btn btn--ghost" href="{{ cancel_url }}">Отмена</a>
+        {% else %}
+        <button class="btn btn--ghost" type="button" @click="open = false">Отмена</button>
+        {% endif %}
+        <button class="btn btn--primary" type="submit">Сохранить</button>
+    </div>
+</form>
