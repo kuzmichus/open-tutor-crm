@@ -98,14 +98,23 @@
      к диалогу, становится inert. Именно по цепочке, а не только по детям
      `body`: контейнер `#modal` лежит внутри `.main`, и если гасить лишь
      соседей body, карточки учеников внутри `.main` останутся доступны —
-     это и был исходный дефект. */
+     это и был исходный дефект.
+
+     Оверлей слоя — исключение: он лежит рядом с `.modal-content`, но это
+     часть самого диалога, а не фон. `inert` сделал бы клик по затемнённой
+     области недоступным для пользователя (Playwright упирается в «element
+     is not interactable»), хотя обработчик закрытия на нём висит. Пропуск
+     оверлея не ослабляет изоляцию: он не фокусируемый и не содержит
+     элементов, а фон за пределами слоя по-прежнему inert. */
   function isolate(dialog) {
     clearInert();
     var node = dialog;
     while (node && node !== document.body && node.parentElement) {
       var parent = node.parentElement;
       Array.prototype.forEach.call(parent.children, function (sibling) {
-        if (sibling !== node) markInert(sibling);
+        if (sibling === node) return;
+        if (sibling.classList && sibling.classList.contains("modal-overlay")) return;
+        markInert(sibling);
       });
       node = parent;
     }

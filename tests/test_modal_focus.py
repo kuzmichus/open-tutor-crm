@@ -85,6 +85,21 @@ def test_background_is_isolated_along_ancestor_chain():
     assert "inerted.push(element)" in MODAL_JS
 
 
+def test_overlay_stays_clickable():
+    """Оверлей не уходит в inert: иначе клик по фону недоступен человеку.
+
+    Оверлей лежит рядом с `.modal-content`, и общий цикл изоляции помечал
+    его inert — обработчик закрытия на нём был, а настоящий клик по
+    затемнённой области не срабатывал (элемент «не интерактивен»).
+    """
+    isolate = re.search(r"function isolate\(dialog\)[\s\S]*?\n  \}", MODAL_JS)
+    assert isolate
+    body = isolate.group(0)
+    assert 'classList.contains("modal-overlay")' in body
+    # Проверка стоит до пометки: оверлей пропускается, а не гасится.
+    assert body.index("modal-overlay") < body.index("markInert(sibling)")
+
+
 def test_top_dialog_is_chosen_by_layer():
     """Вложенный слой (счёт поверх карточки) всегда выигрывает у нижнего."""
     assert "function topDialog()" in MODAL_JS
