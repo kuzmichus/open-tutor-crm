@@ -30,6 +30,21 @@ def _create_draft(client, name="Черновик ОГЭ", **overrides):
     return client.post("/tutor/schedules", data=data, headers={"HX-Request": "true"})
 
 
+def _draft_id_by_name(name):
+    """id последнего черновика с таким названием (тесты в одной сессии)."""
+    from app.database import SessionLocal
+    from app.scheduling.models.schedule_draft import ScheduleDraft
+
+    with SessionLocal() as db:
+        return (
+            db.query(ScheduleDraft)
+            .filter_by(name=name)
+            .order_by(ScheduleDraft.created_at.desc())
+            .first()
+            .id
+        )
+
+
 # --------------------------------------------------------------------------
 # Доступ и страница списка
 # --------------------------------------------------------------------------
@@ -57,6 +72,8 @@ def test_schedules_page_renders_header_and_button(owner, client):
     assert "<h1>Составление расписания</h1>" in response.text
     assert "Черновики подбора окон" in response.text
     assert "Новый черновик" in response.text
+    # Открытие модалки — ссылкой: без JS работает переход по href.
+    assert 'href="/tutor/schedules/new"' in response.text
     assert 'hx-get="/tutor/schedules/new"' in response.text
     assert 'id="modal"' in response.text
 
@@ -100,7 +117,7 @@ def test_card_shows_name_params_and_members(owner, client):
     assert "0 учеников (мин. 2, макс. 4)" in response.text
     # Карточка кликабельна, меню двухшагового удаления на месте.
     assert 'href="/tutor/schedules/' in response.text
-    assert "Точно удалить?" in response.text
+    assert "Точно удалить? Состав и интервалы тоже удалятся" in response.text
 
 
 def test_list_partial_returns_cards(owner, client):
@@ -175,7 +192,9 @@ def test_draft_page_renders_two_panels(owner, client):
     # Кнопка редактирования и двухшаговое удаление на месте.
     assert f'hx-get="/tutor/schedules/{draft_id}/edit"' in page.text
     assert f'action="/tutor/schedules/{draft_id}/delete"' in page.text
-    assert "Точно удалить?" in page.text
+    # Предупреждение о каскаде — всегда (состав мог измениться с момента
+    # отрисовки страницы, поэтому условие по нему нечестно).
+    assert "Точно удалить? Состав и интервалы тоже удалятся" in page.text
 
 
 def test_draft_page_back_link(owner, client):
@@ -267,3 +286,103 @@ def test_intervals_partial_empty_state(owner, client):
 
     partial = client.get(f"/tutor/schedules/{draft_id}/intervals")
     assert "Интервалов пока нет — добавьте день и время." in partial.text
+
+
+# --------------------------------------------------------------------------
+# Модалка: закрытие, no-JS форма, партиал шапки
+# --------------------------------------------------------------------------
+
+
+def test_modal_close_is_wired_after_form_error(owner, client):
+    """Модалка закрывается любым способом, в том числе после ошибки формы.
+
+    Крестик, оверлей, Escape и «Отмена» выставляют `open = false`;
+    повторная отрисовка формы приходит тем же фрагментом с тем же
+    компонентом, поэтому закрытие работает и после ошибки.
+    """
+    response = _create_draft(client, name="   ")
+    assert "Укажите название черновика." in response.text
+    fragment = response.text
+    assert "x-data=\"{ open: true }\"" in fragment
+    assert 'x-show="open"' in fragment
+    # Все четыре способа отмены меняют open, а не зовут отсутствующий close().
+    assert fragment.count('open = false') >= 4
+
+
+def test_modal_form_has_native_submit(owner, client):
+    """У формы модалки есть method/action: без JS она отправляется POST."""
+    response = client.get("/tutor/schedules/new", headers={"HX-Request": "true"})
+    assert 'method="post"' in response.text
+    assert 'action="/tutor/schedules"' in response.text
+
+
+def test_new_draft_form_without_js_is_full_page(owner, client):
+    """Открытие формы без JS — полноценная страница, а не пустой фрагмент."""
+    response = client.get("/tutor/schedules/new")
+    assert response.status_code == 200
+    assert "Составление расписания" in response.text  # сайдбар страницы
+    assert "Новый черновик" in response.text
+    assert 'method="post"' in response.text
+    assert 'action="/tutor/schedules"' in response.text
+    # htmx-атрибутов нет: контейнера #modal на странице нет.
+    assert "hx-post" not in response.text
+    # Отмена без JS — ссылка на список.
+    assert 'href="/tutor/schedules"' in response.text
+
+
+def test_edit_form_without_js_is_full_page(owner, client):
+    _create_draft(client, name="Правка без JS")
+    draft_id = _draft_id_by_name("Правка без JS")
+
+    page = client.get(f"/tutor/schedules/{draft_id}/edit")
+    assert page.status_code == 200
+    assert "Параметры черновика" in page.text
+    assert 'method="post"' in page.text
+    assert f'action="/tutor/schedules/{draft_id}"' in page.text
+    assert "hx-post" not in page.text
+
+
+def test_create_draft_error_without_js_is_full_page(owner, client):
+    """Ошибка формы без JS — страница с сообщением, значения сохранены."""
+    response = client.post(
+        "/tutor/schedules",
+        data={"name": "   ", "min_members": "2", "max_members": "4",
+              "duration_min": "60", "lessons_per_week": "2"},
+    )
+    assert response.status_code == 200
+    assert "Укажите название черновика." in response.text
+    assert 'method="post"' in response.text
+    assert "hx-post" not in response.text
+
+
+def test_update_draft_error_without_js_is_full_page(owner, client):
+    _create_draft(client, name="Ошибка без JS")
+    draft_id = _draft_id_by_name("Ошибка без JS")
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}",
+        data={"name": "   ", "min_members": "2", "max_members": "4",
+              "duration_min": "60", "lessons_per_week": "2"},
+    )
+    assert response.status_code == 200
+    assert "Укажите название черновика." in response.text
+    assert f'action="/tutor/schedules/{draft_id}"' in response.text
+    assert "hx-post" not in response.text
+
+
+def test_draft_page_header_refreshes_on_save(owner, client):
+    """Шапка черновика — партиал #draft-header по schedule-saved."""
+    _create_draft(client, name="Шапочный")
+    draft_id = _draft_id_by_name("Шапочный")
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+    start = page.index('id="draft-header"')
+    chunk = page[start : start + 400]
+    assert f'hx-get="/tutor/schedules/{draft_id}/header"' in chunk
+    assert 'hx-trigger="schedule-saved from:body"' in chunk
+
+    # Партиал шапки отдаёт название и строку параметров.
+    header = client.get(f"/tutor/schedules/{draft_id}/header")
+    assert header.status_code == 200
+    assert "Шапочный" in header.text
+    assert "60 мин · 2 р/нед · мин. 2–макс. 4" in header.text

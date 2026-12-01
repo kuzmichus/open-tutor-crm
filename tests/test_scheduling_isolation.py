@@ -173,3 +173,10 @@ def test_foreign_grid_hides_draft(stranger, client, foreign_draft):
     response = client.get("/tutor/schedules")
     assert response.status_code == 200
     assert "Чужой черновик" not in response.text
+
+
+def test_foreign_draft_header_is_404(stranger, client, foreign_draft):
+    """Партиал шапки чужого черновика — 404, как и сама страница."""
+    assert (
+        client.get(f"/tutor/schedules/{foreign_draft}/header").status_code == 404
+    )

@@ -132,11 +132,18 @@ def test_edit_modal_fills_current_values(owner, client):
     _create_draft(client, name="Редактируемый")
     draft_id = _draft_id_by_name("Редактируемый")
 
-    response = client.get(f"/tutor/schedules/{draft_id}/edit")
-    assert response.status_code == 200
-    assert "Параметры черновика" in response.text
-    assert 'value="Редактируемый"' in response.text
-    assert f'hx-post="/tutor/schedules/{draft_id}"' in response.text
+    # htmx-запрос получает фрагмент модалки с AJAX-отправкой.
+    modal = client.get(f"/tutor/schedules/{draft_id}/edit", headers={"HX-Request": "true"})
+    assert modal.status_code == 200
+    assert "Параметры черновика" in modal.text
+    assert 'value="Редактируемый"' in modal.text
+    assert f'hx-post="/tutor/schedules/{draft_id}"' in modal.text
+
+    # Запрос без JS — полноценная страница формы с обычным POST.
+    page = client.get(f"/tutor/schedules/{draft_id}/edit")
+    assert page.status_code == 200
+    assert 'value="Редактируемый"' in page.text
+    assert f'action="/tutor/schedules/{draft_id}"' in page.text
 
 
 def test_update_draft_changes_fields(owner, client):
