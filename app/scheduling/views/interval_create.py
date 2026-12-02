@@ -4,6 +4,11 @@
 партиал списка, ошибка (точный дубль, конец не позже начала, интервал
 через полночь) — ту же панель с формой строки и сообщением. Без JS —
 303 на страницу черновика.
+
+Успешный htmx-ответ дополнительно шлёт событие `schedule-changed`:
+секция «Предложенные окна» могла показывать результат, а интервалы —
+вход движка, поэтому секция сбрасывается в подсказку. Ошибка события не
+шлёт: список интервалов не изменился.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -65,6 +70,9 @@ async def interval_create(
         return RedirectResponse(
             url=f"/tutor/schedules/{draft.id}", status_code=303
         )
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request, "scheduling/_intervals.html", context
     )
+    if not errors:
+        response.headers["HX-Trigger"] = "schedule-changed"
+    return response

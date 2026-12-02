@@ -3,6 +3,10 @@
 Редактирования интервала нет — изменить = удалить и добавить. Ответ —
 партиал списка; без JS — 303 на страницу черновика. Чужая строка
 интервала отвечает как отсутствующая (404).
+
+Успешный htmx-ответ шлёт событие `schedule-changed`: интервалы — вход
+движка подбора, поэтому секция «Предложенные окна» возвращается в
+начальную подсказку вместо устаревшего результата.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -44,8 +48,10 @@ def interval_delete(
         return RedirectResponse(
             url=f"/tutor/schedules/{draft.id}", status_code=303
         )
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request,
         "scheduling/_intervals.html",
         intervals_panel_context(draft, intervals=list_intervals(db, draft.id)),
     )
+    response.headers["HX-Trigger"] = "schedule-changed"
+    return response
