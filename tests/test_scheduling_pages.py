@@ -190,7 +190,7 @@ def test_new_draft_modal_prefers_profile_duration(owner, client):
     assert 'value="60"' in response.text or ">60 мин<" in response.text
 
 
-def test_draft_page_renders_two_panels(owner, client):
+def test_draft_page_renders_members_panel(owner, client):
     response = _create_draft(client, name="Карточный черновик")
     assert response.headers["HX-Trigger"] == "schedule-saved"
 
@@ -204,10 +204,11 @@ def test_draft_page_renders_two_panels(owner, client):
     assert page.status_code == 200
     assert "Карточный черновик" in page.text
     assert "Ученики" in page.text
-    assert "Интервалы" in page.text
-    # Пустые состояния обеих панелей.
+    # Панель одна: отдельного общего списка интервалов больше нет.
+    assert 'id="draft-members"' in page.text
+    assert 'id="draft-intervals"' not in page.text
+    # Пустое состояние панели состава.
     assert "Учеников пока нет — добавьте первого." in page.text
-    assert "Интервалов пока нет — добавьте день и время." in page.text
     # Кнопка редактирования и двухшаговое удаление на месте.
     assert f'hx-get="/tutor/schedules/{draft_id}/edit"' in page.text
     assert f'action="/tutor/schedules/{draft_id}/delete"' in page.text
@@ -269,11 +270,13 @@ def test_members_partial_empty_state(owner, client):
     assert "Учеников пока нет — добавьте первого." in partial.text
 
 
-def test_intervals_partial_renders_panel(owner, client):
+def test_intervals_partial_renders_panel(owner, client, student_factory):
     response = _create_draft(client, name="С партиалом интервалов")
     from app.database import SessionLocal
     from app.scheduling.models.schedule_draft import ScheduleDraft
+    from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 
+    student_id = student_factory(tutor_id=owner)
     with SessionLocal() as db:
         draft_id = (
             db.query(ScheduleDraft)
@@ -281,29 +284,53 @@ def test_intervals_partial_renders_panel(owner, client):
             .one()
             .id
         )
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
 
     added = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        f"/tutor/schedules/{draft_id}/members/{member_id}/intervals",
         data={"weekday": "1", "start": "16:00", "end": "18:00"},
         headers={"HX-Request": "true"},
     )
     assert added.status_code == 200
     assert "Вт, 16:00–18:00" in added.text
 
-    partial = client.get(f"/tutor/schedules/{draft_id}/intervals")
+    partial = client.get(
+        f"/tutor/schedules/{draft_id}/members/{member_id}/intervals"
+    )
     assert partial.status_code == 200
     assert "Вт, 16:00–18:00" in partial.text
 
 
-def test_intervals_partial_empty_state(owner, client):
+def test_intervals_partial_empty_state(owner, client, student_factory):
     response = _create_draft(client, name="Пустые интервалы")
     from app.database import SessionLocal
     from app.scheduling.models.schedule_draft import ScheduleDraft
+    from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 
+    student_id = student_factory(tutor_id=owner)
     with SessionLocal() as db:
         draft_id = db.query(ScheduleDraft).filter_by(name="Пустые интервалы").one().id
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
 
-    partial = client.get(f"/tutor/schedules/{draft_id}/intervals")
+    partial = client.get(
+        f"/tutor/schedules/{draft_id}/members/{member_id}/intervals"
+    )
     assert "Интервалов пока нет — добавьте день и время." in partial.text
 
 

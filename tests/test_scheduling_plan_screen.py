@@ -10,6 +10,7 @@ import pytest
 from app.database import SessionLocal
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.models.schedule_draft_interval import ScheduleDraftInterval
+from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 
 PASSWORD = "Секретный-Пароль-1"
 
@@ -56,13 +57,52 @@ def _create_draft(client, name="Черновик окон", **overrides):
         )
 
 
-def _add_interval(client, draft_id, weekday, start, end):
-    """Добавляет интервал мгновенным действием; возвращает ответ."""
+def _add_interval(client, draft_id, weekday, start, end, member_id=None):
+    """Добавляет интервал участнику мгновенным действием; возвращает ответ.
+
+    Если участника ещё нет — добавляет первого ученика черновика.
+    """
+    if member_id is None:
+        member_id = _ensure_member(client, draft_id)
     return client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        f"/tutor/schedules/{draft_id}/members/{member_id}/intervals",
         data={"weekday": str(weekday), "start": start, "end": end},
         headers={"HX-Request": "true"},
     )
+
+
+def _ensure_member(client, draft_id) -> str:
+    """Добавляет ученика в черновик (если состав пуст) и возвращает member_id."""
+    from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
+
+    with SessionLocal() as db:
+        member = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).first()
+        )
+        if member is not None:
+            return member.id
+
+    from app.student.models.student import Student
+    from uuid import uuid4
+
+    with SessionLocal() as db:
+        draft = db.get(ScheduleDraft, draft_id)
+        student = Student(
+            tutor_id=draft.tutor_id, first_name=f"Ученик{uuid4().hex[:6]}"
+        )
+        db.add(student)
+        db.commit()
+        student_id = student.id
+
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        return (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
 
 
 # --------------------------------------------------------------------------
@@ -291,13 +331,19 @@ def test_interval_delete_triggers_schedule_changed(owner, client):
     with SessionLocal() as db:
         interval_id = (
             db.query(ScheduleDraftInterval)
-            .filter_by(draft_id=draft_id)
+            .filter(ScheduleDraftInterval.member_id.in_(
+                db.query(ScheduleDraftMember.id).filter_by(draft_id=draft_id)
+            ))
             .one()
             .id
         )
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals/{interval_id}/delete",
+        f"/tutor/schedules/{draft_id}/members/{member_id}"
+        f"/intervals/{interval_id}/delete",
         headers={"HX-Request": "true"},
     )
 
@@ -321,8 +367,32 @@ def test_windows_container_subscribes_to_reset_events(owner, client):
     assert "schedule-saved from:body" in container
 
 
-def test_member_change_does_not_reset_windows(owner, client, student_factory):
-    """Изменение состава сброс не вызывает: движок состав не учитывает."""
+def test_member_without_intervals_gives_empty_result_and_local_empty_state(
+    owner, client, student_factory
+):
+    """Участник без интервалов: общий результат пуст, у строки — своя пустота."""
+    student_id = student_factory(tutor_id=owner)
+    draft_id = _create_draft(client)
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert response.status_code == 200
+    assert NO_INTERVALS in response.text
+    assert NO_WINDOWS not in response.text
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+    assert "Интервалов пока нет — добавьте день и время." in page
+
+
+def test_member_change_resets_windows(owner, client, student_factory):
+    """Изменение состава сбрасывает результат: состав — вход движка."""
     student_id = student_factory(tutor_id=owner)
     draft_id = _create_draft(client)
 
@@ -332,4 +402,4 @@ def test_member_change_does_not_reset_windows(owner, client, student_factory):
         headers={"HX-Request": "true"},
     )
 
-    assert "HX-Trigger" not in response.headers
+    assert response.headers["HX-Trigger"] == "schedule-changed"
