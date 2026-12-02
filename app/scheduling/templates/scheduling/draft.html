@@ -68,22 +68,12 @@
                 </div>
             </div>
 
-            <div class="schedule-layout">
-                {# Список учеников: мгновенные добавление и удаление. #}
-                <div id="draft-members" class="schedule-layout__panel"
-                     hx-get="/tutor/schedules/{{ draft.id }}/members"
-                     hx-trigger="schedule-saved from:body"
-                     hx-swap="innerHTML">
-                    {% include "scheduling/_members.html" %}
-                </div>
-
-                {# Список интервалов: добавление строкой и удаление. #}
-                <div id="draft-intervals" class="schedule-layout__panel"
-                     hx-get="/tutor/schedules/{{ draft.id }}/intervals"
-                     hx-trigger="schedule-saved from:body"
-                     hx-swap="innerHTML">
-                    {% include "scheduling/_intervals.html" %}
-                </div>
+            {# Панель учеников: у каждого участника свои интервалы. #}
+            <div id="draft-members" class="schedule-layout__panel"
+                 hx-get="/tutor/schedules/{{ draft.id }}/members"
+                 hx-trigger="schedule-saved from:body"
+                 hx-swap="innerHTML">
+                {% include "scheduling/_members.html" %}
             </div>
 
             {# Секция окон сбрасывается в подсказку по событиям: изменение

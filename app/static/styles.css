@@ -3607,18 +3607,8 @@
     }
   }
 
-  /* Две панели карточки черновика: ученики и интервалы. */
-  .schedule-layout {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: calc(var(--space) * 4);
-    align-items: start;
-
-    @media (min-width: 900px) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
+  /* Панель учеников черновика: одна панель, интервалы вложены в строку
+     участника на всю её ширину. */
   .schedule-layout__panel {
     display: flex;
     flex-direction: column;
@@ -3749,6 +3739,34 @@
   .schedule-row__meta {
     font-size: var(--text-xs);
     color: var(--muted-foreground);
+  }
+
+  /* Вложенный блок интервалов участника: на всю ширину строки ученика. */
+  .schedule-member {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .schedule-member__intervals {
+    width: 100%;
+  }
+
+  .schedule-intervals {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+    padding: calc(var(--space) * 2);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .schedule-intervals__owner {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  .schedule-intervals__empty {
+    font-size: var(--text-xs);
   }
 
   /* Поле добавления ученика: пикер занимает всю ширину панели. */

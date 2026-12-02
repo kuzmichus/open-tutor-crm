@@ -5,7 +5,9 @@
 «Ученик уже в черновике») возвращает ту же панель с сообщением. Без JS —
 303 на страницу черновика.
 
-Чужой ученик не добавляется: 404, как у несуществующего.
+Чужой ученик не добавляется: 404, как у несуществующего. Успешный htmx-
+ответ шлёт `schedule-changed`: интервалы добавленного участника пусты,
+поэтому показанный результат подбора устарел и секция окон сбрасывается.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -56,6 +58,11 @@ async def member_create(
         return RedirectResponse(
             url=f"/tutor/schedules/{draft.id}", status_code=303
         )
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request, "scheduling/_members.html", context
     )
+    if not errors:
+        # Состав — вход движка пересечения: новый участник обнуляет
+        # показанный результат, секция окон сбрасывается в подсказку.
+        response.headers["HX-Trigger"] = "schedule-changed"
+    return response

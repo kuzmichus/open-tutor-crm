@@ -1,7 +1,11 @@
-{# Панель учеников черновика: список состава и мгновенное добавление.
+{# Панель учеников черновика: список состава с интервалами и добавление.
 
-   Контекст: draft, members (member_id, student_id, name, grade),
-   options_json, member_error.
+   Контекст: draft, members (member_id, student_id, name, grade,
+   intervals), options_json, member_error.
+
+   Интервалы — вложенный блок `_intervals.html` под строкой каждого
+   участника в контейнере `member-intervals-{member_id}`: htmx-действия
+   интервалов подменяют только свой контейнер, не всю панель.
 
    Поле «Добавить ученика» — общий виджет `_person_picker.html` +
    `picker.js`: выбор в списке сразу отправляет POST на
@@ -26,7 +30,7 @@
     {% if members %}
     <ul class="schedule-list">
         {% for row in members %}
-        <li class="schedule-row">
+        <li class="schedule-row schedule-member">
             <div class="schedule-row__main">
                 <span class="schedule-row__name">{{ row.name }}</span>
                 {% if row.grade %}
@@ -43,6 +47,16 @@
                     Убрать
                 </button>
             </form>
+            {# Интервалы этого ученика: свой контейнер htmx и подпись. #}
+            <div id="member-intervals-{{ row.member_id }}"
+                 class="schedule-member__intervals">
+                {% with member_id = row.member_id, member_name = row.name,
+                        intervals = row.intervals,
+                        interval_form = {"weekday": "", "start": "", "end": ""},
+                        interval_errors = [] %}
+                {% include "scheduling/_intervals.html" %}
+                {% endwith %}
+            </div>
         </li>
         {% endfor %}
     </ul>

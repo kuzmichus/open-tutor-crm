@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.lesson.models.lesson import LESSON_DURATIONS
 from app.scheduling.models.schedule_draft import ScheduleDraft
-from app.scheduling.services.drafts import list_intervals, list_members
+from app.scheduling.services.drafts import list_intervals_by_member, list_members
 from app.scheduling.services.members import addable_options_json, member_row
 
 # Заголовки модалок (одинаковы для создания и редактирования).
@@ -63,11 +63,17 @@ def members_panel_context(
     *,
     error: str | None = None,
 ) -> dict:
-    """Контекст панели учеников: строки состава и варианты пикера."""
-    rows = [
-        member_row(row["member"], row["student"])
-        for row in list_members(db, draft.id)
-    ]
+    """Контекст панели учеников: строки состава, их интервалы и пикер.
+
+    Интервалы подгружаются одним пакетным запросом и раздаются строкам:
+    у каждого участника свой вложенный список (свой контейнер htmx).
+    """
+    grouped = list_intervals_by_member(db, draft.id)
+    rows = []
+    for row in list_members(db, draft.id):
+        item = member_row(row["member"], row["student"])
+        item["intervals"] = grouped.get(item["member_id"], [])
+        rows.append(item)
     return {
         "draft": draft,
         "members": rows,
@@ -76,20 +82,22 @@ def members_panel_context(
     }
 
 
-def intervals_panel_context(
+def member_intervals_context(
     draft: ScheduleDraft,
+    member_id: str,
     *,
     intervals=None,
     form: dict | None = None,
     errors: list[str] | None = None,
 ) -> dict:
-    """Контекст панели интервалов: строки и значения строки добавления.
+    """Контекст вложенного блока интервалов одного участника.
 
     Ошибок может быть несколько (день и оба времени не заполнены) —
     показываются все, как в модалке черновика.
     """
     return {
         "draft": draft,
+        "member_id": member_id,
         "intervals": intervals if intervals is not None else [],
         "interval_form": form or empty_interval_form(),
         "interval_errors": errors or [],
@@ -99,12 +107,8 @@ def intervals_panel_context(
 def draft_page_context(
     db: Session, tutor_id: str, draft: ScheduleDraft
 ) -> dict:
-    """Контекст страницы черновика: оба списка и пикер учеников."""
-    members = members_panel_context(db, tutor_id, draft)
-    intervals = intervals_panel_context(
-        draft, intervals=list_intervals(db, draft.id)
-    )
-    return {**members, **intervals}
+    """Контекст страницы черновика: панель учеников с их интервалами."""
+    return members_panel_context(db, tutor_id, draft)
 
 
 def draft_header_context(draft: ScheduleDraft) -> dict:
