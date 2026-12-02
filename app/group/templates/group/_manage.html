@@ -67,17 +67,24 @@
 
                 {% include "group/_general_panel.html" %}
 
-                {# Расписание — заглушка будущего раздела: пояснение есть,
-                   действий, ведущих в 404, нет (правило спеки календаря). #}
+                {# Расписание — ленивая GET-панель, как вкладка «Занятий»:
+                   слот грузит её при открытии модалки, событие
+                   `lesson-saved` (сохранили/перенесли/удалили урок или
+                   удалили серию во втором слое) перезапрашивает панель.
+                   Ответ подменяет слот целиком (outerHTML), поэтому
+                   форма модалки не участвует в запросах панели.
+                   hx-target="this" обязателен: hx-target наследуется,
+                   и без него слот унаследовал бы `#modal` у формы —
+                   ответ панели заменил бы собой всю модалку. #}
                 <div class="tab-panel"
                      id="group-schedule-panel"
                      data-tab-panel="schedule"
                      role="tabpanel" aria-labelledby="group-tab-schedule"
                      x-show="tab === 'schedule'" x-cloak>
-                    <div class="tab-panel__empty">
-                        <i data-lucide="calendar-days"></i>
-                        <p>Расписание группы появится позже.</p>
-                    </div>
+                    <div hx-get="/tutor/groups/{{ group.id }}/schedule"
+                         hx-trigger="load, lesson-saved from:body"
+                         hx-target="this"
+                         hx-swap="outerHTML"></div>
                 </div>
 
                 <div class="tab-panel"

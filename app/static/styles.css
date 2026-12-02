@@ -4282,6 +4282,80 @@
     }
   }
 
+  /* ==========================================================================
+     Расписание группы: вкладка «Расписание» модалки управления (TOCRM-86)
+     ========================================================================== */
+  /* Панель — не форма: блоки активных серий и ближайшее занятие.
+     Строка занятия переиспользует `.group-lesson` из блока выше. */
+  .group-schedule {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 4);
+  }
+
+  .group-schedule__section {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+  }
+
+  .group-schedule__title {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+
+  .group-schedule__series {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+  }
+
+  .group-schedule__series-block {
+    padding: calc(var(--space) * 3) calc(var(--space) * 4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+  }
+
+  .group-schedule__series-head {
+    margin-bottom: calc(var(--space) * 2);
+    font-size: var(--text-sm);
+    font-weight: 500;
+  }
+
+  .group-schedule__slots {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .group-schedule__slot {
+    display: flex;
+    align-items: baseline;
+    gap: calc(var(--space) * 3);
+    font-size: var(--text-sm);
+  }
+
+  .group-schedule__slot-day {
+    min-width: 2.5em;
+    color: var(--muted-foreground);
+  }
+
+  .group-schedule__slot-time {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .group-schedule__empty {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+
   .form-section {
     display: grid;
     grid-template-columns: 1fr;
