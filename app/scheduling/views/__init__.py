@@ -16,7 +16,8 @@
 - `POST /tutor/schedules/{draft_id}/members/{member_id}/delete`;
 - `GET /tutor/schedules/{draft_id}/intervals` — партиал интервалов;
 - `POST /tutor/schedules/{draft_id}/intervals` — добавление интервала;
-- `POST /tutor/schedules/{draft_id}/intervals/{interval_id}/delete`.
+- `POST /tutor/schedules/{draft_id}/intervals/{interval_id}/delete`;
+- `GET /tutor/schedules/{draft_id}/windows` — партиал предложенных окон.
 
 Статические пути (`/list`, `/new`) подключаются до `/{draft_id}`, иначе
 параметрический маршрут перехватил бы их (правило AGENTS.md).
@@ -40,6 +41,7 @@ from app.scheduling.views import (
     member_panel,
     new_draft,
     update_draft,
+    windows_partial,
 )
 
 router = APIRouter()
@@ -60,3 +62,4 @@ router.include_router(member_delete.router)
 router.include_router(interval_panel.router)
 router.include_router(interval_create.router)
 router.include_router(interval_delete.router)
+router.include_router(windows_partial.router)

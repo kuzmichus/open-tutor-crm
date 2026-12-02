@@ -1,0 +1,335 @@
+"""Экран «Предложенные окна» черновика: HTTP-сценарии TOCRM-82.
+
+Проверяем тот же путь, что у пользователя: черновик и интервалы создаются
+формами, результат ищется по тексту разметки. Движок не подменяется —
+свежий репетитор без уроков и отпусков даёт детерминированный набор.
+"""
+
+import pytest
+
+from app.database import SessionLocal
+from app.scheduling.models.schedule_draft import ScheduleDraft
+from app.scheduling.models.schedule_draft_interval import ScheduleDraftInterval
+
+PASSWORD = "Секретный-Пароль-1"
+
+HINT = "Нажмите «Подобрать окна», чтобы увидеть варианты"
+NO_INTERVALS = "Сначала добавьте интервалы доступности"
+NO_WINDOWS = "Окон не нашлось — ослабьте интервалы или расширьте рабочее время"
+HORIZON = "4 недели со следующего понедельника"
+
+
+@pytest.fixture()
+def owner(client, tutor_factory):
+    """Репетитор, вошедший в клиент; возвращает его id."""
+    tutor_id = tutor_factory(
+        email="schedules-plan@example.com", password=PASSWORD
+    )
+    client.post(
+        "/tutor/login",
+        data={"email": "schedules-plan@example.com", "password": PASSWORD},
+        follow_redirects=False,
+    )
+    return tutor_id
+
+
+def _create_draft(client, name="Черновик окон", **overrides):
+    """Создаёт черновик формой; возвращает его id."""
+    data = {
+        "name": name,
+        "min_members": "2",
+        "max_members": "4",
+        "duration_min": "60",
+        "lessons_per_week": "2",
+    }
+    data.update(overrides)
+    client.post(
+        "/tutor/schedules", data=data, headers={"HX-Request": "true"}
+    )
+    with SessionLocal() as db:
+        return (
+            db.query(ScheduleDraft)
+            .filter_by(name=name)
+            .order_by(ScheduleDraft.created_at.desc())
+            .first()
+            .id
+        )
+
+
+def _add_interval(client, draft_id, weekday, start, end):
+    """Добавляет интервал мгновенным действием; возвращает ответ."""
+    return client.post(
+        f"/tutor/schedules/{draft_id}/intervals",
+        data={"weekday": str(weekday), "start": start, "end": end},
+        headers={"HX-Request": "true"},
+    )
+
+
+# --------------------------------------------------------------------------
+# Начальная подсказка и кнопка
+# --------------------------------------------------------------------------
+
+
+def test_page_shows_initial_hint_without_calculation(owner, client):
+    """До расчёта — подсказка, горизонта и слотов нет."""
+    draft_id = _create_draft(client)
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+
+    assert HINT in page
+    assert HORIZON not in page
+    assert "schedule-plan__slot" not in page
+
+
+def test_windows_partial_without_run_shows_hint(owner, client):
+    """Партиал без `run` — начальная подсказка, движок не нужен."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    response = client.get(f"/tutor/schedules/{draft_id}/windows")
+
+    assert response.status_code == 200
+    assert HINT in response.text
+    assert "Пн, 18:00–19:00" not in response.text
+    assert HORIZON not in response.text
+
+
+def test_button_targets_partial_and_full_page(owner, client):
+    """Кнопка — ссылка на страницу с `run` и htmx-запрос партиала."""
+    draft_id = _create_draft(client)
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+
+    assert "Предложенные окна" in page
+    assert 'href="/tutor/schedules/' + draft_id + '?run=1"' in page
+    assert (
+        'hx-get="/tutor/schedules/' + draft_id + '/windows?run=1"' in page
+    )
+    assert 'hx-target="#draft-windows"' in page
+    assert "Подобрать окна" in page
+    assert 'data-lucide="search"' in page
+
+
+def test_button_stays_available_without_intervals(owner, client):
+    """Кнопка не скрывается при пустых интервалах: нажатие даёт подсказку."""
+    draft_id = _create_draft(client)
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Подобрать окна" in page
+    assert response.status_code == 200
+    assert NO_INTERVALS in response.text
+
+
+# --------------------------------------------------------------------------
+# Пустые состояния
+# --------------------------------------------------------------------------
+
+
+def test_empty_result_without_intervals(owner, client):
+    """Интервалов нет — секция просит их добавить, горизонта нет."""
+    draft_id = _create_draft(client)
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert NO_INTERVALS in response.text
+    assert 'class="schedule-empty"' in response.text
+    assert NO_WINDOWS not in response.text
+    assert HORIZON not in response.text
+
+
+def test_empty_result_with_intervals_explains_horizon(owner, client):
+    """Интервалы есть, но окно короче занятия — пусто и горизонт."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "10:00", "10:30")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert NO_WINDOWS in response.text
+    assert 'class="schedule-empty"' in response.text
+    assert NO_INTERVALS not in response.text
+    assert HORIZON in response.text
+
+
+# --------------------------------------------------------------------------
+# Результат
+# --------------------------------------------------------------------------
+
+
+def test_partial_with_run_returns_slots(owner, client):
+    """Партиал с `run=1` отдаёт слот, горизонт и строку неполноты."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert response.status_code == 200
+    assert "Пн, 18:00–19:00" in response.text
+    assert HORIZON in response.text
+    assert "Найдено 1 из 2 занятий в неделю" in response.text
+    # Ширина дня — внутренняя метрика ранжирования, в подписи её нет:
+    # длительность занятия видна только в строке параметров шапки.
+    assert "мин ·" not in response.text
+
+
+def test_full_page_with_run_without_htmx_shows_result(owner, client):
+    """Без JS `?run=1` — полная страница с результатом подбора."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    page = client.get(f"/tutor/schedules/{draft_id}?run=1").text
+
+    assert "<h1>" in page
+    assert "Пн, 18:00–19:00" in page
+    assert HORIZON in page
+
+
+def test_full_set_has_no_shortfall_line(owner, client):
+    """Слотов столько, сколько нужно, — строки о неполноте нет."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+    _add_interval(client, draft_id, 2, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Пн, 18:00–19:00" in response.text
+    assert "Ср, 18:00–19:00" in response.text
+    assert "Найдено" not in response.text
+
+
+def test_shortfall_uses_plural_for_needed_count(owner, client):
+    """Склонение — по числу нужных занятий: «из 3 занятий»."""
+    draft_id = _create_draft(client, lessons_per_week="3")
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+    _add_interval(client, draft_id, 2, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Найдено 2 из 3 занятий в неделю" in response.text
+
+
+def test_slots_sorted_by_weekday_and_start(owner, client):
+    """Слоты идут в порядке `(weekday, start_min)` независимо от ввода."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 2, "18:00", "19:00")
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    monday = response.text.index("Пн, 18:00–19:00")
+    wednesday = response.text.index("Ср, 18:00–19:00")
+    assert monday < wednesday
+
+
+def test_repeat_run_returns_same_set(owner, client):
+    """Повторное нажатие пересчитывает тот же детерминированный набор."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    first = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    ).text
+    second = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    ).text
+
+    assert first == second
+
+
+def test_engine_not_called_without_run(owner, client, monkeypatch):
+    """Обычный GET и сброс не запускают движок — только явное действие."""
+    draft_id = _create_draft(client)
+
+    def _fail(*args, **kwargs):
+        raise AssertionError("движок вызван без явного запуска")
+
+    monkeypatch.setattr(
+        "app.scheduling.services.availability.plan_windows", _fail
+    )
+
+    assert client.get(f"/tutor/schedules/{draft_id}").status_code == 200
+    assert (
+        client.get(f"/tutor/schedules/{draft_id}/windows").status_code == 200
+    )
+
+
+# --------------------------------------------------------------------------
+# Сброс секции
+# --------------------------------------------------------------------------
+
+
+def test_interval_add_triggers_schedule_changed(owner, client):
+    """Успешное добавление интервала шлёт событие и сбрасывает секцию."""
+    draft_id = _create_draft(client)
+
+    response = _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    assert response.headers["HX-Trigger"] == "schedule-changed"
+    reset = client.get(f"/tutor/schedules/{draft_id}/windows").text
+    assert HINT in reset
+
+
+def test_interval_delete_triggers_schedule_changed(owner, client):
+    """Успешное удаление интервала тоже сбрасывает секцию."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+    with SessionLocal() as db:
+        interval_id = (
+            db.query(ScheduleDraftInterval)
+            .filter_by(draft_id=draft_id)
+            .one()
+            .id
+        )
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/intervals/{interval_id}/delete",
+        headers={"HX-Request": "true"},
+    )
+
+    assert response.headers["HX-Trigger"] == "schedule-changed"
+    reset = client.get(f"/tutor/schedules/{draft_id}/windows").text
+    assert HINT in reset
+
+
+def test_windows_container_subscribes_to_reset_events(owner, client):
+    """Контейнер секции слушает оба события и запрашивает партиал без `run`."""
+    draft_id = _create_draft(client)
+
+    page = client.get(f"/tutor/schedules/{draft_id}?run=1").text
+
+    start = page.index('id="draft-windows"')
+    container = page[start : page.index(">", start)]
+    assert (
+        'hx-get="/tutor/schedules/' + draft_id + '/windows"' in container
+    )
+    assert "schedule-changed from:body" in container
+    assert "schedule-saved from:body" in container
+
+
+def test_member_change_does_not_reset_windows(owner, client, student_factory):
+    """Изменение состава сброс не вызывает: движок состав не учитывает."""
+    student_id = student_factory(tutor_id=owner)
+    draft_id = _create_draft(client)
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+
+    assert "HX-Trigger" not in response.headers

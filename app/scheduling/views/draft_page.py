@@ -4,6 +4,10 @@
 начала. Оба списка обновляются мгновенными htmx-действиями без кнопки
 «Сохранить»: успех возвращает готовый партиал, ошибка — форму строки с
 сообщением. Чужой черновик отвечает как отсутствующий (404).
+
+`?run=1` — явный запуск подбора окон: страница включает тот же партиал
+«Предложенные окна», что и `/windows`, поэтому без JS результат виден на
+полной странице. Без параметра секция показывает начальную подсказку.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -14,6 +18,7 @@ from app.database import get_db
 from app.scheduling.services.access import get_owned_schedule_draft, require_tutor_id
 from app.scheduling.services.page_context import page_context
 from app.scheduling.services.panel_context import draft_page_context
+from app.scheduling.services.plan_view import windows_context
 from app.templating import templates
 
 router = APIRouter()
@@ -23,14 +28,20 @@ router = APIRouter()
 def draft_page(
     request: Request,
     draft_id: str,
+    run: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
     """Карточка черновика; чужая отвечает как отсутствующая (404)."""
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
-    context = page_context(
-        db,
-        tutor_id,
+    # Оба контекста несут ключ `draft`, поэтому объединяем словари, а не
+    # передаём их аргументами: дубль ключа — это ошибка вызова.
+    context = {
         **draft_page_context(db, tutor_id, draft),
+        **windows_context(db, draft, run=run == "1"),
+    }
+    return templates.TemplateResponse(
+        request,
+        "scheduling/draft.html",
+        page_context(db, tutor_id, **context),
     )
-    return templates.TemplateResponse(request, "scheduling/draft.html", context)
