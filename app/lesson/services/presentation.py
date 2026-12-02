@@ -15,8 +15,9 @@
 - оценка для семьи — звёзды 1–5, без оценки — пустая строка.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
+from app.common.services.plural import plural
 from app.common.services.tutor_time import to_local
 from app.lesson.models.lesson import (
     LESSON_STATUS_LABELS,
@@ -157,6 +158,27 @@ def format_time_span(lesson, tutor) -> str:
     return f"{start.strftime('%H:%M')}–{end.strftime('%H:%M')}"
 
 
+def series_interval_label(interval_weeks: int) -> str:
+    """Приписка повтора серии: «Раз в 2 недели», для еженедельной — пусто.
+
+    Чистая функция (спека TOCRM-86): N = 1 — приписки нет, дата окончания
+    в заголовке сама означает «еженедельно». Плюрализация — общим
+    `plural` (11–14 всегда «недель»).
+    """
+    if interval_weeks <= 1:
+        return ""
+    return f"Раз в {interval_weeks} {plural(interval_weeks, 'неделю', 'недели', 'недель')}"
+
+def series_until_label(until_date: date | None) -> str:
+    """Дата окончания серии в заголовке блока: «до 17.05.2027».
+
+    `until_date` — уже локальная календарная дата (хранится как дата, не
+    как момент времени), через `to_local` не проводится.
+    """
+    if until_date is None:
+        return ""
+    return f"до {until_date.strftime('%d.%m.%Y')}"
+
 def register_template_helpers() -> None:
     """Регистрирует функции отображения в общем Jinja-окружении."""
     from app.templating import templates
@@ -173,4 +195,6 @@ def register_template_helpers() -> None:
         homework_short_label=homework_short_label,
         unmarked_notice_label=unmarked_notice_label,
         notice_when=notice_when,
+        series_interval_label=series_interval_label,
+        series_until_label=series_until_label,
     )

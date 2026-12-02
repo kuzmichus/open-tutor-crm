@@ -158,26 +158,22 @@ def test_general_tab_shows_empty_roster(owner, client, group_factory):
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("panel", "text"),
-    [
-        ("schedule", "Расписание группы появится позже."),
-    ],
-)
-def test_stub_tabs_explain_and_have_no_dead_actions(
-    owner, client, student_factory, panel, text
-):
-    """Каждая заглушка поясняет и не ведёт в несуществующие маршруты."""
+def test_schedule_tab_is_not_a_stub(owner, client, student_factory):
+    """Вкладка «Расписание» грузит панель своим маршрутом вместо заглушки.
+
+    Панель приходит лениво (слот с `hx-trigger="load,
+    lesson-saved from:body"`), поэтому в HTML модалки есть только слот —
+    содержимое проверяют тесты `test_group_schedule.py` по маршруту
+    панели.
+    """
     group_id, _ = _group_with_member(owner, student_factory)
     html = client.get(f"/tutor/groups/{group_id}/edit").text
 
-    assert text in html
-    start = html.index(f'data-tab-panel="{panel}"')
-    end = html.index('data-tab-panel="', start + 1)
-    section = html[start:end]
-    # В заглушке нет кнопок и ссылок — только пояснение.
-    assert "<button" not in section
-    assert "<a " not in section
+    assert "Расписание группы появится позже." not in html
+    assert f'hx-get="/tutor/groups/{group_id}/schedule"' in html
+    assert 'hx-trigger="load, lesson-saved from:body"' in html
+    assert 'hx-target="this"' in html
+    assert 'hx-swap="outerHTML"' in html
 
 
 def test_payments_tab_is_not_a_stub(owner, client, student_factory):

@@ -54,3 +54,37 @@ def test_helpers_are_registered_in_templates():
         templates.env.globals["group_joined_label"](datetime(2026, 10, 14))
         == "в группе с 14.10.2026"
     )
+
+# --------------------------------------------------------------------------
+# Приписка интервала серии (вкладка «Расписание» группы, TOCRM-86)
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    ("weeks", "expected"),
+    [
+        (1, ""),  # еженедельная серия — без приписки
+        (2, "Раз в 2 недели"),
+        (3, "Раз в 3 недели"),
+        (5, "Раз в 5 недель"),
+        (11, "Раз в 11 недель"),
+        (12, "Раз в 12 недель"),
+        (13, "Раз в 13 недель"),
+        (14, "Раз в 14 недель"),
+        (21, "Раз в 21 неделю"),
+        (22, "Раз в 22 недели"),
+        (24, "Раз в 24 недели"),
+        (25, "Раз в 25 недель"),
+    ],
+)
+def test_series_interval_label_pluralizes_weeks(weeks, expected):
+    """Русская плюрализация приписки, включая исключения 11–14 и 21–24."""
+    from app.lesson.services.presentation import series_interval_label
+
+    assert series_interval_label(weeks) == expected
+
+def test_series_until_label_formats_date():
+    """«до DD.MM.YYYY»; дата без окончания — пустая строка."""
+    from app.lesson.services.presentation import series_until_label
+
+    assert series_until_label(date(2027, 5, 17)) == "до 17.05.2027"
+    assert series_until_label(None) == ""

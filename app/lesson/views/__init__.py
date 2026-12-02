@@ -16,6 +16,7 @@ from app.lesson.views import (
     delete,
     delete_series,
     group_lessons,
+    group_schedule,
     index,
     list_partial,
     lookup_group,
@@ -48,6 +49,7 @@ router.include_router(move.router)
 # Панель «Занятия» группы: маршрут `/tutor/groups/{group_id}/lessons` —
 # чужое пространство имён, с маршрутами `/{lesson_id}` не пересекается.
 router.include_router(group_lessons.router)
+router.include_router(group_schedule.router)
 # Баннер-напоминание `/tutor/notices`: собственный префикс, с маршрутами
 # `/tutor/lessons/{lesson_id}` не пересекается.
 router.include_router(notices.router)
