@@ -3463,6 +3463,289 @@
   }
 
   /* ==========================================================================
+     Составление расписания: сетка черновиков и карточка черновика
+     ========================================================================== */
+  .schedules-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: calc(var(--space) * 4);
+
+    @media (min-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    @media (min-width: 1024px) {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .schedule-card {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 3);
+    padding: calc(var(--space) * 5);
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+  }
+
+  .schedule-card__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: calc(var(--space) * 2);
+  }
+
+  /* Вся карточка кликабельна: ссылка растягивается, меню остаётся сверху. */
+  .schedule-card__link {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space);
+    flex: 1 1 auto;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+
+    &:hover .schedule-card__name { color: var(--brand); }
+  }
+
+  .schedule-card__name {
+    font-size: var(--text-base);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .schedule-card__params {
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+  }
+
+  .schedule-card__menu {
+    position: relative;
+    flex: none;
+  }
+
+  .schedule-card__menu-list {
+    position: absolute;
+    top: calc(100% + var(--space));
+    right: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: var(--space);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Пункт меню — и кнопка, и ссылка (редактирование открывается обычным
+     переходом, если htmx ещё не загрузился): у ссылки убираем подчёркивание
+     и приводим цвет к пункту-кнопке. */
+  .schedule-card__menu-item {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    min-height: 32px;
+    padding: 0 calc(var(--space) * 2);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: var(--text-sm);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover { background: var(--accent); }
+
+    & [data-lucide] {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  .schedule-card__menu-item--danger {
+    color: var(--destructive);
+  }
+
+  .schedule-card__metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--space) * 2) calc(var(--space) * 4);
+    margin-top: auto;
+  }
+
+  .schedule-card__metric {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--space) * 1.5);
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+
+    & [data-lucide] {
+      width: 14px;
+      height: 14px;
+    }
+  }
+
+  /* Ссылка «← К расписанию» над заголовком карточки черновика. */
+  .schedule-back {
+    margin-bottom: calc(var(--space) * 2);
+    font-size: var(--text-sm);
+
+    & a {
+      color: var(--muted-foreground);
+      text-decoration: none;
+
+      &:hover { color: var(--foreground); }
+    }
+  }
+
+  /* Две панели карточки черновика: ученики и интервалы. */
+  .schedule-layout {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: calc(var(--space) * 4);
+    align-items: start;
+
+    @media (min-width: 900px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .schedule-layout__panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: calc(var(--space) * 4);
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+
+  .schedule-block {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 3);
+    min-width: 0;
+  }
+
+  .schedule-block__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(var(--space) * 2);
+  }
+
+  .schedule-block__title {
+    font-size: var(--text-base);
+    font-weight: 600;
+  }
+
+  .schedule-block__note {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  .schedule-empty {
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+  }
+
+  .schedule-list {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .schedule-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    padding: calc(var(--space) * 2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+  }
+
+  .schedule-row__main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .schedule-row__name {
+    font-size: var(--text-sm);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .schedule-row__meta {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  /* Поле добавления ученика: пикер занимает всю ширину панели. */
+  .schedule-add {
+    max-width: 100%;
+  }
+
+  /* Строка добавления интервала: день, начало, конец и кнопка. */
+  .schedule-interval-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: calc(var(--space) * 2);
+  }
+
+  .schedule-interval-form__field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space);
+    min-width: 96px;
+    flex: 1 1 96px;
+  }
+
+  /* Две пары полей формы черновика в одну строку (состав и параметры). */
+  .schedule-form-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: calc(var(--space) * 3);
+
+    @media (min-width: 640px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* Двухшаговое подтверждение удаления на странице черновика: обе кнопки
+     стоят в одной ячейке, вторая подменяет первую без сдвига соседей. */
+  .schedule-delete {
+    display: flex;
+    align-items: center;
+  }
+
+  /* Страница формы черновика без JS: карточное оформление модалки
+     вынесено в поток страницы и центрируется; оверлея и ограничения
+     высоты нет — форма прокручивается вместе со страницей. */
+  .schedule-form-page .modal-content {
+    max-width: 720px;
+    max-height: none;
+    margin: 0 auto;
+  }
+
+  /* ==========================================================================
      Модальное окно и секции формы
      ========================================================================== */
   .modal-root {

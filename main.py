@@ -26,6 +26,7 @@ from app.homework.views import router as homework_router
 from app.landing.views import router as landing_router
 from app.lesson.views import router as lesson_router
 from app.mailing.views import router as mailing_router
+from app.scheduling.views import router as scheduling_router
 from app.slot.views import router as slot_router
 from app.stats.views import router as stats_router
 from app.student.views import router as student_router
@@ -49,6 +50,8 @@ def create_app() -> FastAPI:
     app.include_router(finance_router)
     app.include_router(unavailability_router)
     app.include_router(slot_router)
+    # Составление расписания: черновики подбора окон (`/tutor/schedules`).
+    app.include_router(scheduling_router)
     app.include_router(booking_router)
     app.include_router(stats_router)
     app.include_router(task_router)

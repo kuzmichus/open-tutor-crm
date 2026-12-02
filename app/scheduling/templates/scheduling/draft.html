@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}{{ draft.name }} — Составление расписания{% endblock %}
+
+{# Пикер учеников (Alpine.data `schedulingPicker`) приклеен к мгновенному
+   POST добавления. Скрипт идёт до alpine.min.js (см. `{% block head %}`). #}
+{% block head %}
+    <script src="/static/scheduling.js" defer></script>
+{% endblock %}
+
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            {% include "_notice_banner.html" %}
+
+            <p class="schedule-back">
+                <a href="/tutor/schedules">← К расписанию</a>
+            </p>
+
+            <div class="page-header page-header--row">
+                {# Шапка обновляется сервером по `schedule-saved` вместе с
+                   панелями: после правки параметров название и строка
+                   параметров не остаются прежними до перезагрузки. #}
+                <div id="draft-header"
+                     hx-get="/tutor/schedules/{{ draft.id }}/header"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_header.html" %}
+                </div>
+                <div class="flex items-center gap-2">
+                    {# Ссылка, а не кнопка: без JS hx-get не сработает, а
+                       переход по href откроет страницу формы. #}
+                    <a class="btn btn--outline"
+                       href="/tutor/schedules/{{ draft.id }}/edit"
+                       hx-get="/tutor/schedules/{{ draft.id }}/edit"
+                       hx-target="#modal"
+                       hx-swap="innerHTML">
+                        <i data-lucide="settings"></i>
+                        Изменить параметры
+                    </a>
+                    {# Двухшаговое удаление с отдельной страницы: ответ — 303
+                       на список (без подмены сетки). Пояснение о каскаде —
+                       всегда: состав мог измениться с момента отрисовки
+                       страницы, и условие по нему было бы нечестным. #}
+                    <div class="schedule-delete" x-data="{ confirming: false }">
+                        <button class="btn btn--destructive" type="button"
+                                x-show="!confirming"
+                                @click="confirming = true">
+                            <i data-lucide="trash-2"></i>
+                            Удалить
+                        </button>
+                        <form method="post" action="/tutor/schedules/{{ draft.id }}/delete"
+                              x-show="confirming" x-cloak>
+                            <button class="btn btn--destructive" type="submit">
+                                <i data-lucide="trash-2"></i>
+                                Точно удалить? Состав и интервалы тоже удалятся
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+
+            <div class="schedule-layout">
+                {# Список учеников: мгновенные добавление и удаление. #}
+                <div id="draft-members" class="schedule-layout__panel"
+                     hx-get="/tutor/schedules/{{ draft.id }}/members"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_members.html" %}
+                </div>
+
+                {# Список интервалов: добавление строкой и удаление. #}
+                <div id="draft-intervals" class="schedule-layout__panel"
+                     hx-get="/tutor/schedules/{{ draft.id }}/intervals"
+                     hx-trigger="schedule-saved from:body"
+                     hx-swap="innerHTML">
+                    {% include "scheduling/_intervals.html" %}
+                </div>
+            </div>
+
+            <div id="modal"></div>
+        </div>
+    </main>
+{% endblock %}

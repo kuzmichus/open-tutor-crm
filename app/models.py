@@ -33,6 +33,13 @@ from app.lesson.models.lesson_series import LessonSeries  # noqa: F401
 from app.mailing.models.message_template import MessageTemplate  # noqa: F401
 from app.messenger.models.sent_message import SentMessage  # noqa: F401
 from app.messenger.models.student_invite import StudentMessengerInvite  # noqa: F401
+from app.scheduling.models.schedule_draft import ScheduleDraft  # noqa: F401
+from app.scheduling.models.schedule_draft_interval import (  # noqa: F401
+    ScheduleDraftInterval,
+)
+from app.scheduling.models.schedule_draft_member import (  # noqa: F401
+    ScheduleDraftMember,
+)
 from app.slot.models.slot import Slot  # noqa: F401
 from app.student.models.contact import Contact  # noqa: F401
 from app.student.models.student_access import StudentAccess  # noqa: F401

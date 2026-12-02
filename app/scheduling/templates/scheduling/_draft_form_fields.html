@@ -1,0 +1,90 @@
+{# Поля формы черновика — общие для модалки (JS) и страницы (без JS).
+
+   Контекст: form, errors, action, durations, cancel_url, standalone.
+
+   `standalone` — форма отрисована страницей, а не в модалке. Тогда у неё
+   нет htmx-атрибутов (на странице нет контейнера `#modal`, а отправку
+   делает обычный POST), а «Отмена» — ссылка на `cancel_url`: Alpine-
+   действие на странице без JS недоступно. В модалке htmx шлёт POST в
+   `#modal`, а «Отмена» закрывает компонент (`open = false`).
+
+   `novalidate`: проверки — серверные (диапазоны состава, длительность из
+   закрытого списка, min ≤ max). Браузерная валидация останавливала бы
+   отправку до запроса, и человек видел бы пузырёк «Please fill out this
+   field» вместо сообщения формы. Числовые поля поэтому `type="text"` с
+   `inputmode="numeric"`: `type="number"` не хранит мусор («abc» молча
+   становится пустым), а сервер обязан получить введённое и ответить
+   «Минимальный состав — целое число.». #}
+<form class="modal-form"
+      method="post"
+      action="{{ action }}"
+      novalidate
+      {% if not standalone %}
+      hx-post="{{ action }}"
+      hx-target="#modal"
+      hx-swap="innerHTML"
+      {% endif %}>
+    <div class="modal-body">
+        {% if errors %}
+        <div class="error" role="alert">
+            <ul>
+                {% for message in errors %}
+                <li>{{ message }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
+        <div class="field">
+            <label class="label" for="schedule-name">Название черновика *</label>
+            <input class="input" id="schedule-name" type="text" name="name"
+                   value="{{ form.name }}" maxlength="100">
+        </div>
+
+        <div class="schedule-form-row">
+            <div class="field">
+                <label class="label" for="schedule-min-members">Мин. состав</label>
+                <input class="input" id="schedule-min-members" type="text"
+                       name="min_members" inputmode="numeric" autocomplete="off"
+                       value="{{ form.min_members }}">
+                <p class="form-hint">Индикатор полноты: сколько учеников нужно для занятия.</p>
+            </div>
+            <div class="field">
+                <label class="label" for="schedule-max-members">Макс. состав</label>
+                <input class="input" id="schedule-max-members" type="text"
+                       name="max_members" inputmode="numeric" autocomplete="off"
+                       value="{{ form.max_members }}">
+                <p class="form-hint">Целевой размер группы при разбиении.</p>
+            </div>
+        </div>
+
+        <div class="schedule-form-row">
+            <div class="field">
+                <label class="label" for="schedule-duration">Длительность занятия</label>
+                <select class="input" id="schedule-duration" name="duration_min">
+                    {% for minutes in durations %}
+                    <option value="{{ minutes }}"
+                            {% if form.duration_min == minutes|string %}selected{% endif %}>
+                        {{ minutes }} мин
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label class="label" for="schedule-lessons">Занятий в неделю</label>
+                <input class="input" id="schedule-lessons" type="text"
+                       name="lessons_per_week" inputmode="numeric" autocomplete="off"
+                       value="{{ form.lessons_per_week }}">
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-actions">
+        {% if standalone %}
+        <a class="btn btn--ghost" href="{{ cancel_url }}">Отмена</a>
+        {% else %}
+        <button class="btn btn--ghost" type="button" @click="open = false">Отмена</button>
+        {% endif %}
+        <button class="btn btn--primary" type="submit">Сохранить</button>
+    </div>
+</form>

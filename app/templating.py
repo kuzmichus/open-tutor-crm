@@ -27,6 +27,7 @@ TEMPLATE_DIRS = [
     _APP_DIR / "homework" / "templates",  # модуль homework
     _APP_DIR / "unavailability" / "templates",  # модуль unavailability
     _APP_DIR / "slot" / "templates",  # модуль slot
+    _APP_DIR / "scheduling" / "templates",  # модуль scheduling
     _APP_DIR / "booking" / "templates",  # модуль booking
     _APP_DIR / "finance" / "templates",  # модуль finance
     _APP_DIR / "stats" / "templates",  # модуль stats
@@ -98,6 +99,14 @@ from app.slot.services.presentation import (  # noqa: E402
 )
 
 register_slot_template_helpers()
+
+# Функции отображения модуля расписания (строка параметров черновика
+# «60 мин · 2 р/нед · мин. 2–макс. 10», интервал «Пн, 16:00–18:00»).
+from app.scheduling.services.presentation import (  # noqa: E402
+    register_template_helpers as register_scheduling_template_helpers,
+)
+
+register_scheduling_template_helpers()
 
 # Функции отображения модуля финансов (деньги «1 200 ₽» и знак суммы,
 # подписи вида операции и статуса платежа, дата «22 окт. 2026, 01:31»).

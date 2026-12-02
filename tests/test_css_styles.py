@@ -128,6 +128,12 @@ TEMPLATE_SETS = [
     ("task", ROOT / "app" / "task" / "templates" / "task", None, None),
     ("mailing", ROOT / "app" / "mailing" / "templates" / "mailing", None, None),
     (
+        "scheduling",
+        ROOT / "app" / "scheduling" / "templates" / "scheduling",
+        None,
+        None,
+    ),
+    (
         "cabinet",
         ROOT / "app" / "cabinet" / "templates" / "cabinet",
         None,
