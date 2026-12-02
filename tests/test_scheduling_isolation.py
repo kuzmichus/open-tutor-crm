@@ -180,3 +180,29 @@ def test_foreign_draft_header_is_404(stranger, client, foreign_draft):
     assert (
         client.get(f"/tutor/schedules/{foreign_draft}/header").status_code == 404
     )
+
+
+@pytest.mark.parametrize("query", ["", "?run=1"])
+def test_foreign_draft_windows_are_404(stranger, client, foreign_draft, query):
+    """Партиал окон чужого черновика — 404, с запуском и без."""
+    assert (
+        client.get(f"/tutor/schedules/{foreign_draft}/windows{query}").status_code
+        == 404
+    )
+
+
+def test_foreign_draft_page_with_run_is_404(stranger, client, foreign_draft):
+    """Страница чужого черновика с явным запуском подбора — 404."""
+    assert (
+        client.get(f"/tutor/schedules/{foreign_draft}?run=1").status_code == 404
+    )
+
+
+def test_missing_draft_windows_are_404(stranger, client):
+    """Несуществующий черновик неотличим от чужого и на маршруте окон."""
+    assert (
+        client.get("/tutor/schedules/no-such-draft/windows").status_code == 404
+    )
+    assert (
+        client.get("/tutor/schedules/no-such-draft?run=1").status_code == 404
+    )

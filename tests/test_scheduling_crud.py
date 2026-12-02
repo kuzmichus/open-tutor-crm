@@ -530,7 +530,60 @@ def test_update_draft_event_refreshes_panels(owner, client):
     draft_id = _draft_id_by_name("Обновляемый")
 
     page = client.get(f"/tutor/schedules/{draft_id}").text
-    for panel_id in ("draft-members", "draft-intervals"):
+    for panel_id in ("draft-members", "draft-intervals", "draft-windows"):
         start = page.index(f'id="{panel_id}"')
-        chunk = page[start : start + 300]
-        assert 'hx-trigger="schedule-saved from:body"' in chunk
+        chunk = page[start : start + 400]
+        assert 'schedule-saved from:body' in chunk
+
+
+def test_add_interval_success_triggers_schedule_changed(owner, client):
+    """Успешное добавление интервала шлёт `schedule-changed` для секции окон."""
+    _create_draft(client, name="Событие добавления")
+    draft_id = _draft_id_by_name("Событие добавления")
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/intervals",
+        data={"weekday": "1", "start": "16:00", "end": "18:00"},
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert response.headers["HX-Trigger"] == "schedule-changed"
+    assert "Вт, 16:00–18:00" in response.text
+
+
+def test_add_interval_error_has_no_schedule_changed(owner, client):
+    """Ошибка добавления событие не шлёт: список интервалов не изменился."""
+    _create_draft(client, name="Ошибка события")
+    draft_id = _draft_id_by_name("Ошибка события")
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/intervals",
+        data={"weekday": "1", "start": "18:00", "end": "16:00"},
+        headers={"HX-Request": "true"},
+    )
+    assert "HX-Trigger" not in response.headers
+
+
+def test_delete_interval_triggers_schedule_changed(owner, client):
+    """Успешное удаление интервала тоже шлёт `schedule-changed`."""
+    _create_draft(client, name="Событие удаления")
+    draft_id = _draft_id_by_name("Событие удаления")
+    client.post(
+        f"/tutor/schedules/{draft_id}/intervals",
+        data={"weekday": "2", "start": "14:00", "end": "15:00"},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        interval_id = (
+            db.query(ScheduleDraftInterval)
+            .filter_by(draft_id=draft_id)
+            .one()
+            .id
+        )
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/intervals/{interval_id}/delete",
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert response.headers["HX-Trigger"] == "schedule-changed"
