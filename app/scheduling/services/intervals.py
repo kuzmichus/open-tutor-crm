@@ -1,12 +1,13 @@
-"""Интервалы черновика: разбор HH:MM, добавление и удаление.
+"""Интервалы участника черновика: разбор HH:MM, добавление и удаление.
 
 Ввод формы — `<input type="time">` с точностью до минуты: любое HH:MM
 без округления к 5 минутам. На сервере строка парсится в минуты от
 полуночи; в БД хранится число, а показ снова форматируется в HH:MM.
 
-Пересечения интервалов внутри черновика разрешены, точный дубль (тот же
-день, те же начало и конец) — ошибка формы на уровне сервиса, без
-ограничения в БД.
+Интервал принадлежит участнику черновика. Пересечения интервалов у
+одного участника разрешены, точный дубль (тот же день, те же начало и
+конец у этого участника) — ошибка формы на уровне сервиса, без
+ограничения в БД. У разных участников одинаковые интервалы разрешены.
 """
 
 from collections.abc import Mapping
@@ -22,7 +23,7 @@ from app.scheduling.models.schedule_draft_interval import (
 )
 from app.scheduling.services.drafts import interval_exists
 
-DUPLICATE_INTERVAL_ERROR = "Такой интервал уже есть в черновике."
+DUPLICATE_INTERVAL_ERROR = "Такой интервал уже есть у этого ученика."
 
 
 def parse_time(raw: str) -> tuple[int | None, bool]:
@@ -95,16 +96,16 @@ def parse_interval_form(form: Mapping) -> tuple[dict, list[str]]:
 
 
 def add_interval(
-    db: Session, draft_id: str, data: dict
+    db: Session, member_id: str, data: dict
 ) -> tuple[ScheduleDraftInterval | None, list[str]]:
-    """Добавляет интервал; точный дубль — ошибка формы."""
+    """Добавляет интервал участнику; точный дубль у него — ошибка формы."""
     if interval_exists(
-        db, draft_id, data["weekday"], data["start_min"], data["end_min"]
+        db, member_id, data["weekday"], data["start_min"], data["end_min"]
     ):
         return None, [DUPLICATE_INTERVAL_ERROR]
 
     interval = ScheduleDraftInterval(
-        draft_id=draft_id,
+        member_id=member_id,
         weekday=data["weekday"],
         start_min=data["start_min"],
         end_min=data["end_min"],

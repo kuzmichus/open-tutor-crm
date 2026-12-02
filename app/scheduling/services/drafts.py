@@ -67,11 +67,46 @@ def list_members(db: Session, draft_id: str) -> list[dict]:
     ]
 
 
-def list_intervals(db: Session, draft_id: str) -> list[ScheduleDraftInterval]:
-    """Интервалы черновика: по дню недели, затем по времени начала."""
+def list_intervals_by_member(
+    db: Session, draft_id: str
+) -> dict[str, list[ScheduleDraftInterval]]:
+    """Интервалы черновика, сгруппированные по участникам (одна выборка).
+
+    LEFT JOIN участников на интервалы: участники без интервалов попадают
+    с пустым списком — для движка подбора отсутствие интервалов у любого
+    участника обязано обнулять результат, поэтому пропускать их нельзя.
+    Интервалы упорядочены по дню недели, затем по времени начала.
+    """
+    stmt = (
+        select(ScheduleDraftMember.id, ScheduleDraftInterval)
+        .outerjoin(
+            ScheduleDraftInterval,
+            ScheduleDraftInterval.member_id == ScheduleDraftMember.id,
+        )
+        .where(ScheduleDraftMember.draft_id == draft_id)
+        .order_by(
+            ScheduleDraftMember.created_at,
+            ScheduleDraftInterval.weekday,
+            ScheduleDraftInterval.start_min,
+            ScheduleDraftInterval.id,
+        )
+    )
+    grouped: dict[str, list[ScheduleDraftInterval]] = {}
+    for member_id, interval in db.execute(stmt):
+        if interval is not None:
+            grouped.setdefault(member_id, []).append(interval)
+        else:
+            grouped.setdefault(member_id, [])
+    return grouped
+
+
+def list_member_intervals(
+    db: Session, member_id: str
+) -> list[ScheduleDraftInterval]:
+    """Интервалы одного участника: по дню недели, затем по времени начала."""
     stmt = (
         select(ScheduleDraftInterval)
-        .where(ScheduleDraftInterval.draft_id == draft_id)
+        .where(ScheduleDraftInterval.member_id == member_id)
         .order_by(
             ScheduleDraftInterval.weekday,
             ScheduleDraftInterval.start_min,
@@ -93,17 +128,19 @@ def member_student_ids(db: Session, draft_id: str) -> list[str]:
 
 
 def interval_exists(
-    db: Session, draft_id: str, weekday: int, start_min: int, end_min: int
+    db: Session, member_id: str, weekday: int, start_min: int, end_min: int
 ) -> bool:
-    """Есть ли уже точный дубль интервала в этом черновике.
+    """Есть ли уже точный дубль интервала у этого участника.
 
-    Пересечения разрешены, а точный дубль (тот же день и те же минуты) —
-    ошибка формы на уровне сервиса, без ограничения в БД.
+    Пересечения разрешены, а точный дубль (тот же день и те же минуты
+    у одного и того же участника) — ошибка формы на уровне сервиса,
+    без ограничения в БД. Одинаковые интервалы у разных участников
+    разрешены: доступность каждого ученика своя.
     """
     return (
         db.scalars(
             select(ScheduleDraftInterval.id).where(
-                ScheduleDraftInterval.draft_id == draft_id,
+                ScheduleDraftInterval.member_id == member_id,
                 ScheduleDraftInterval.weekday == weekday,
                 ScheduleDraftInterval.start_min == start_min,
                 ScheduleDraftInterval.end_min == end_min,

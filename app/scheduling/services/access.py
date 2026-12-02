@@ -62,13 +62,25 @@ def get_owned_member(
 
 
 def get_owned_interval(
-    db: Session, draft: ScheduleDraft, interval_id: str
+    db: Session, draft: ScheduleDraft, member_id: str, interval_id: str
 ) -> ScheduleDraftInterval:
-    """Интервал этого черновика либо 404 (та же логика, что у участника)."""
+    """Интервал участника этого черновика либо 404.
+
+    Владелец выводится JOIN'ом интервал → участник → черновик: черновик
+    уже проверен на репетитора, поэтому достаточно связки `interval_id +
+    member_id + draft_id`. Интервал другого участника того же черновика,
+    чужие и несуществующие id неразличимы: 404.
+    """
     interval = db.scalars(
-        select(ScheduleDraftInterval).where(
+        select(ScheduleDraftInterval)
+        .join(
+            ScheduleDraftMember,
+            ScheduleDraftMember.id == ScheduleDraftInterval.member_id,
+        )
+        .where(
             ScheduleDraftInterval.id == interval_id,
-            ScheduleDraftInterval.draft_id == draft.id,
+            ScheduleDraftMember.id == member_id,
+            ScheduleDraftMember.draft_id == draft.id,
         )
     ).one_or_none()
     if interval is None:

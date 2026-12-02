@@ -1,13 +1,18 @@
-"""Модель «Интервал черновика расписания».
+"""Модель «Интервал доступности участника черновика расписания».
 
 Интервал — день недели и отрезок времени в целых минутах от полуночи.
 Ввод и вывод — строками HH:MM (`input[type=time]`), хранение — минутами:
 сравнение и сортировка по числу дешевле и точнее разбора строк.
 
-Пересечения интервалов внутри черновика разрешены (черновик — прикидка,
-ученики «плавают» между окнами), а точный дубль отклоняет форма на
-уровне сервиса — без ограничения в БД. Поэтому у таблицы только CHECK
-на диапазоны, без UNIQUE.
+Интервал принадлежит участнику черновика (`member_id` FK CASCADE):
+удаление участника уносит его интервалы, а запись ученика — через
+строку участника, без отдельной связи. Черновик выводится через
+участника, денормализованной колонки `draft_id` нет.
+
+Пересечения интервалов у одного участника разрешены (черновик —
+прикидка, ученики «плавают» между окнами), а точный дубль у этого
+участника отклоняет форма на уровне сервиса — без ограничения в БД.
+Поэтому у таблицы только CHECK на диапазоны, без UNIQUE.
 """
 
 from datetime import UTC, datetime
@@ -57,9 +62,9 @@ class ScheduleDraftInterval(Base):
         primary_key=True,
         default=lambda: str(uuid4()),
     )
-    draft_id: Mapped[str] = mapped_column(
+    member_id: Mapped[str] = mapped_column(
         String(36),
-        ForeignKey("schedule_drafts.id", ondelete="CASCADE"),
+        ForeignKey("schedule_draft_members.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -74,6 +79,6 @@ class ScheduleDraftInterval(Base):
 
     def __repr__(self) -> str:
         return (
-            f"<ScheduleDraftInterval id={self.id} draft_id={self.draft_id!r} "
+            f"<ScheduleDraftInterval id={self.id} member_id={self.member_id!r} "
             f"weekday={self.weekday} {self.start_min}-{self.end_min}>"
         )
