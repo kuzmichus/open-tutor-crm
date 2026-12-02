@@ -24,7 +24,7 @@ router = APIRouter()
 def windows_partial(
     request: Request,
     draft_id: str,
-    run: int = 0,
+    run: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
@@ -33,5 +33,5 @@ def windows_partial(
     return templates.TemplateResponse(
         request,
         "scheduling/_windows.html",
-        windows_context(db, draft, run=run == 1),
+        windows_context(db, draft, run=run == "1"),
     )

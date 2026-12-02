@@ -28,7 +28,7 @@ router = APIRouter()
 def draft_page(
     request: Request,
     draft_id: str,
-    run: int = 0,
+    run: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
@@ -38,7 +38,7 @@ def draft_page(
     # передаём их аргументами: дубль ключа — это ошибка вызова.
     context = {
         **draft_page_context(db, tutor_id, draft),
-        **windows_context(db, draft, run=run == 1),
+        **windows_context(db, draft, run=run == "1"),
     }
     return templates.TemplateResponse(
         request,
