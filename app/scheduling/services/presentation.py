@@ -37,6 +37,16 @@ def interval_label(interval) -> str:
     )
 
 
+def window_label(window) -> str:
+    """Предложенное окно одной строкой: «Пн, 18:00–19:00».
+
+    У `PlannedWindow` те же поля, что у интервала черновика, поэтому формат
+    один: длительность занятия видна в строке параметров шапки, а ширина
+    дня — внутренняя метрика ранжирования и в подпись не входит.
+    """
+    return interval_label(window)
+
+
 def params_label(draft) -> str:
     """Строка параметров карточки: «60 мин · 2 р/нед · мин. 2–макс. 10»."""
     return (
@@ -62,6 +72,7 @@ def register_template_helpers() -> None:
         schedule_params_label=params_label,
         schedule_members_label=members_label,
         schedule_interval_label=interval_label,
+        schedule_window_label=window_label,
         schedule_weekday_label=weekday_label,
         schedule_weekdays=WEEKDAY_LABELS,
         schedule_time=format_minutes,

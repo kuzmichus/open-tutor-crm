@@ -1,0 +1,48 @@
+{# Секция «Предложенные окна»: результат движка подбора TOCRM-81.
+
+   Контекст: draft и одно из четырёх состояний:
+   - windows_state = "hint"         — до первого расчёта;
+   - "no-intervals"                 — пусто, интервалов нет;
+   - "empty"                        — пусто, интервалы есть;
+   - "result"                       — слоты, горизонт, строка неполноты.
+
+   Один шаблон на два пути: партиал `/windows` и полная страница с
+   `?run=1`. Действий у слота нет — создание серии будет в TOCRM-83. #}
+<section class="schedule-plan" aria-labelledby="draft-windows-title">
+    <div class="schedule-plan__head">
+        <h2 class="schedule-plan__title" id="draft-windows-title">
+            Предложенные окна
+        </h2>
+        {# Явные атрибуты на ссылке: без JS работает переход по href,
+           а htmx подменяет только контейнер секции. #}
+        <a class="btn btn--outline btn--sm"
+           href="/tutor/schedules/{{ draft.id }}?run=1"
+           hx-get="/tutor/schedules/{{ draft.id }}/windows?run=1"
+           hx-target="#draft-windows"
+           hx-swap="innerHTML">
+            <i data-lucide="search"></i>
+            Подобрать окна
+        </a>
+    </div>
+
+    {% if windows_state == "hint" %}
+    <p class="schedule-plan__hint">{{ windows_hint }}</p>
+    {% elif windows_state in ("no-intervals", "empty") %}
+    <p class="schedule-empty">{{ windows_empty }}</p>
+    {% if windows_horizon %}
+    <p class="schedule-plan__note">{{ windows_horizon }}</p>
+    {% endif %}
+    {% elif windows_state == "result" %}
+    <p class="schedule-plan__note">{{ windows_horizon }}</p>
+    <ul class="schedule-plan__slots">
+        {% for window in windows_slots %}
+        <li class="schedule-plan__slot">
+            {{ schedule_window_label(window) }}
+        </li>
+        {% endfor %}
+    </ul>
+    {% if windows_shortfall %}
+    <p class="schedule-plan__note">{{ windows_shortfall }}</p>
+    {% endif %}
+    {% endif %}
+</section>
