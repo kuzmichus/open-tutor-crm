@@ -97,10 +97,10 @@ def _form_defaults(tutor: Tutor, settings, tab: str) -> dict:
     if tab == "calendar":
         return {
             "timezone": tutor.timezone or "",
-            "quarter1_end": settings.quarter1_end,
-            "quarter2_end": settings.quarter2_end,
-            "quarter3_end": settings.quarter3_end,
-            "quarter4_end": settings.quarter4_end,
+            "quarter1_end": settings.quarter1_end or "",
+            "quarter2_end": settings.quarter2_end or "",
+            "quarter3_end": settings.quarter3_end or "",
+            "quarter4_end": settings.quarter4_end or "",
             "workday_start": settings.workday_start,
             "workday_end": settings.workday_end,
             "default_lesson_duration": str(settings.default_lesson_duration),

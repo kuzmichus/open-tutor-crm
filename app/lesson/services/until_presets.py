@@ -23,13 +23,16 @@ from app.tutor.services.settings import get_settings
 _QUARTER_ORDINALS = ("I", "II", "III", "IV")
 
 
-def _nearest_future(today: date, month_day: str) -> date | None:
+def _nearest_future(today: date, month_day: str | None) -> date | None:
     """Ближайшая будущая дата дня «ММ-ДД»: в этом году или в следующем.
 
     Дата, совпадающая с сегодняшним днём, остаётся как есть: «до конца
-    четверти» в её последний день ещё имеет смысл. Разобрать «ММ-ДД»
-    нельзя (нарушен формат в БД) — пресет пропускается, а не ломает форму.
+    четверти» в её последний день ещё имеет смысл. Четверть не заполнена
+    (None) или «ММ-ДД» не разбирается (нарушен формат в БД) — пресет
+    пропускается, а не ломает форму.
     """
+    if not month_day:
+        return None
     try:
         month, day = (int(part) for part in month_day.split("-"))
         candidate = date(today.year, month, day)

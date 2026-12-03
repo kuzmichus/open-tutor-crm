@@ -96,6 +96,30 @@ def test_broken_quarter_value_is_skipped(tutor_factory):
     assert "III" not in " ".join(preset["label"] for preset in presets)
 
 
+def test_empty_quarters_give_no_presets(tutor_factory):
+    """Все четверти очищены — чипов нет, предзаполнение пустое.
+
+    Пустая дата окончания четверти хранится как NULL (форма профиля
+    позволяет очистить все четыре поля), поэтому пресетов «До конца
+    N четв.» быть не должно, а серия создаётся без даты окончания.
+    """
+    tutor_id = tutor_factory(email="until-presets-empty@example.com")
+    empty = {
+        "quarter1_end": None,
+        "quarter2_end": None,
+        "quarter3_end": None,
+        "quarter4_end": None,
+    }
+    with SessionLocal() as db:
+        save_settings(db, tutor_id, empty)
+        tutor = SimpleNamespace(id=tutor_id, timezone="UTC")
+        presets = until_presets(db, tutor)
+        value = nearest_strict_future_quarter(db, tutor)
+
+    assert presets == []
+    assert value is None
+
+
 def test_create_form_shows_presets_from_saved_settings(client, tutor_factory):
     """Форма создания показывает чипы по сохранённым настройкам календаря."""
     email = "until-presets-ui@example.com"

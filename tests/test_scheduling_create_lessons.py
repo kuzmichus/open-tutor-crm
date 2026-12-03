@@ -814,6 +814,65 @@ def test_until_is_strict_future_quarter(owner, client, student_factory):
     assert until_date > date.today()
 
 
+def test_empty_quarters_open_form_without_until(owner, client, student_factory):
+    """Четверти очищены: форма без даты окончания и без чипов.
+
+    Серия без даты окончания не сохраняется — штатная ошибка, состав
+    черновика остаётся нетронутым (сценарий TOCRM-C-639).
+    """
+    with SessionLocal() as db:
+        save_settings(
+            db,
+            owner,
+            {
+                "quarter1_end": None,
+                "quarter2_end": None,
+                "quarter3_end": None,
+                "quarter4_end": None,
+            },
+        )
+
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+        "location"
+    ]
+
+    form_page = client.get(location).text
+    until = re.search(r'id="lesson-until"[^>]*value="([^"]*)"', form_page)
+    assert until is not None
+    assert until.group(1) == ""
+    # Чипов «До конца N четв.» нет: пресетов из пустых настроек не бывает.
+    assert "До конца" not in form_page
+
+    group_id = _only_group_id()
+    starts_at = _starts_at_value(form_page)
+    start_time = f"{start_min // 60:02d}:{start_min % 60:02d}"
+    end_time = f"{(start_min + 60) // 60:02d}:{(start_min + 60) % 60:02d}"
+    response = client.post(
+        "/tutor/lessons",
+        data=_series_form(
+            group_id,
+            draft_id,
+            starts_at,
+            slots=[
+                {"weekday": weekday, "start_time": start_time, "end_time": end_time}
+            ],
+            until_date="",
+        ),
+    )
+
+    assert response.status_code == 200
+    assert "Укажите дату окончания повтора." in response.text
+    counts = _counts(draft_id)
+    assert counts["series"] == 0
+    assert counts["lessons"] == 0
+    assert counts["members"] == 1
+    assert counts["intervals"] == 1
+
+
 def _invalid_month_day() -> str:
     """«ММ-ДД», которого нет в календаре текущего года.
 
