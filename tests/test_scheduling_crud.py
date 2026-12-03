@@ -53,6 +53,19 @@ def _draft_id_by_name(name: str) -> str:
         return db.query(ScheduleDraft).filter_by(name=name).one().id
 
 
+def _member_id(draft_id: str) -> str:
+    """Id единственного участника черновика."""
+    with SessionLocal() as db:
+        return (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
+
+
+def _interval_url(draft_id: str, member_id: str = "", suffix: str = "") -> str:
+    """Маршрут интервалов участника черновика."""
+    return f"/tutor/schedules/{draft_id}/members/{member_id}/intervals{suffix}"
+
+
 # --------------------------------------------------------------------------
 # Создание
 # --------------------------------------------------------------------------
@@ -201,14 +214,16 @@ def test_delete_draft_removes_everything(owner, client, student_factory):
     student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Удаляемый")
     draft_id = _draft_id_by_name("Удаляемый")
+    member_id = None
 
     client.post(
         f"/tutor/schedules/{draft_id}/members",
         data={"student_id": student_id},
         headers={"HX-Request": "true"},
     )
+    member_id = _member_id(draft_id)
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "3", "start": "10:00", "end": "11:30"},
         headers={"HX-Request": "true"},
     )
@@ -375,13 +390,20 @@ def test_archived_student_not_offered(owner, client, student_factory):
 # --------------------------------------------------------------------------
 
 
-def test_add_interval_and_exact_duplicate_error(owner, client):
+def test_add_interval_and_exact_duplicate_error(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Интервалы с дублем")
     draft_id = _draft_id_by_name("Интервалы с дублем")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
     payload = {"weekday": "1", "start": "16:00", "end": "18:00"}
 
     first = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data=payload,
         headers={"HX-Request": "true"},
     )
@@ -390,7 +412,7 @@ def test_add_interval_and_exact_duplicate_error(owner, client):
 
     # Пересечение с другим временем — разрешено.
     overlap = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "17:00", "end": "19:00"},
         headers={"HX-Request": "true"},
     )
@@ -398,24 +420,79 @@ def test_add_interval_and_exact_duplicate_error(owner, client):
     assert "Такой интервал уже есть" not in overlap.text
     assert "Вт, 17:00–19:00" in overlap.text
 
-    # Точный дубль — ошибка формы.
+    # Точный дубль у того же ученика — ошибка формы.
     second = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data=payload,
         headers={"HX-Request": "true"},
     )
-    assert "Такой интервал уже есть в черновике." in second.text
+    assert "Такой интервал уже есть у этого ученика." in second.text
 
     with SessionLocal() as db:
-        assert db.query(ScheduleDraftInterval).filter_by(draft_id=draft_id).count() == 2
+        assert (
+            db.query(ScheduleDraftInterval)
+            .filter_by(member_id=member_id)
+            .count()
+            == 2
+        )
 
 
-def test_add_interval_end_before_start_shows_error(owner, client):
+def test_same_interval_for_different_members_allowed(owner, client, student_factory):
+    """Точный дубль разрешён у разных участников: доступность у каждого своя."""
+    first_student = student_factory(tutor_id=owner, first_name="Первый")
+    second_student = student_factory(tutor_id=owner, first_name="Второй")
+    _create_draft(client, name="Дубль между учениками")
+    draft_id = _draft_id_by_name("Дубль между учениками")
+    payload = {"weekday": "1", "start": "16:00", "end": "18:00"}
+
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": first_student},
+        headers={"HX-Request": "true"},
+    )
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": second_student},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        members = (
+            db.query(ScheduleDraftMember)
+            .filter_by(draft_id=draft_id)
+            .order_by(ScheduleDraftMember.created_at)
+            .all()
+        )
+        first_member, second_member = members[0].id, members[1].id
+
+    first = client.post(
+        _interval_url(draft_id, first_member),
+        data=payload,
+        headers={"HX-Request": "true"},
+    )
+    second = client.post(
+        _interval_url(draft_id, second_member),
+        data=payload,
+        headers={"HX-Request": "true"},
+    )
+    assert "Такой интервал уже есть" not in first.text
+    assert "Такой интервал уже есть" not in second.text
+    with SessionLocal() as db:
+        assert db.query(ScheduleDraftInterval).count() == 2
+
+
+def test_add_interval_end_before_start_shows_error(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Перевёрнутый интервал")
     draft_id = _draft_id_by_name("Перевёрнутый интервал")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "18:00", "end": "16:00"},
         headers={"HX-Request": "true"},
     )
@@ -424,12 +501,19 @@ def test_add_interval_end_before_start_shows_error(owner, client):
         assert db.query(ScheduleDraftInterval).count() == 0
 
 
-def test_add_interval_missing_fields_shows_errors(owner, client):
+def test_add_interval_missing_fields_shows_errors(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Неполный интервал")
     draft_id = _draft_id_by_name("Неполный интервал")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "", "start": "", "end": ""},
         headers={"HX-Request": "true"},
     )
@@ -438,12 +522,19 @@ def test_add_interval_missing_fields_shows_errors(owner, client):
     assert "Укажите время окончания." in response.text
 
 
-def test_add_interval_error_keeps_entered_values(owner, client):
+def test_add_interval_error_keeps_entered_values(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Форма интервала с ошибкой")
     draft_id = _draft_id_by_name("Форма интервала с ошибкой")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "4", "start": "09:00", "end": "08:00"},
         headers={"HX-Request": "true"},
     )
@@ -457,49 +548,91 @@ def test_add_interval_error_keeps_entered_values(owner, client):
     assert selected_option is not None
 
 
-def test_intervals_sorted_by_day_then_time(owner, client):
+def test_intervals_sorted_by_day_then_time(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Сортировка интервалов")
     draft_id = _draft_id_by_name("Сортировка интервалов")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "3", "start": "10:00", "end": "11:00"},
         headers={"HX-Request": "true"},
     )
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "18:00", "end": "19:00"},
         headers={"HX-Request": "true"},
     )
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "09:00", "end": "10:00"},
         headers={"HX-Request": "true"},
     )
 
-    partial = client.get(f"/tutor/schedules/{draft_id}/intervals").text
+    partial = client.get(_interval_url(draft_id, member_id)).text
     first = partial.index("Вт, 09:00–10:00")
     second = partial.index("Вт, 18:00–19:00")
     third = partial.index("Чт, 10:00–11:00")
     assert first < second < third
 
 
-def test_remove_interval(owner, client):
+def test_intervals_shown_under_member_row(owner, client, student_factory):
+    """Интервалы ученика видны в панели состава под его строкой, а не общим списком."""
+    student_id = student_factory(tutor_id=owner, first_name="Ваня")
+    _create_draft(client, name="Интервалы у строки ученика")
+    draft_id = _draft_id_by_name("Интервалы у строки ученика")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
+    client.post(
+        _interval_url(draft_id, member_id),
+        data={"weekday": "1", "start": "16:00", "end": "18:00"},
+        headers={"HX-Request": "true"},
+    )
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+    assert "Интервалы: Ваня" in page
+    assert "Вт, 16:00–18:00" in page
+    assert f'id="member-intervals-{member_id}"' in page
+    assert f'hx-target="#member-intervals-{member_id}"' in page
+    # Общий список интервалов черновика больше не существует.
+    assert "draft-intervals" not in page
+
+
+def test_remove_interval(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Удаление интервала")
     draft_id = _draft_id_by_name("Удаление интервала")
-
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
+    client.post(
+        _interval_url(draft_id, member_id),
         data={"weekday": "5", "start": "12:00", "end": "13:00"},
         headers={"HX-Request": "true"},
     )
     with SessionLocal() as db:
         interval_id = (
-            db.query(ScheduleDraftInterval).filter_by(draft_id=draft_id).one().id
+            db.query(ScheduleDraftInterval)
+            .filter_by(member_id=member_id)
+            .one()
+            .id
         )
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals/{interval_id}/delete",
+        _interval_url(draft_id, member_id, f"/{interval_id}/delete"),
         headers={"HX-Request": "true"},
     )
     assert response.status_code == 200
@@ -509,12 +642,19 @@ def test_remove_interval(owner, client):
         assert db.query(ScheduleDraftInterval).count() == 0
 
 
-def test_add_interval_without_htmx_redirects(owner, client):
+def test_add_interval_without_htmx_redirects(owner, client, student_factory):
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Интервал без JS")
     draft_id = _draft_id_by_name("Интервал без JS")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "2", "start": "14:00", "end": "15:00"},
         follow_redirects=False,
     )
@@ -524,25 +664,80 @@ def test_add_interval_without_htmx_redirects(owner, client):
         assert db.query(ScheduleDraftInterval).count() == 1
 
 
+def test_removing_member_deletes_his_intervals(owner, client, student_factory):
+    """Убрали участника — его интервалы ушли, черновик и соседние строки целы."""
+    first_student = student_factory(tutor_id=owner, first_name="Уходящий")
+    second_student = student_factory(tutor_id=owner, first_name="Остающийся")
+    _create_draft(client, name="Удаление участника с интервалами")
+    draft_id = _draft_id_by_name("Удаление участника с интервалами")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": first_student},
+        headers={"HX-Request": "true"},
+    )
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": second_student},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        members = (
+            db.query(ScheduleDraftMember)
+            .filter_by(draft_id=draft_id)
+            .order_by(ScheduleDraftMember.created_at)
+            .all()
+        )
+        first_member, second_member = members[0].id, members[1].id
+
+    client.post(
+        _interval_url(draft_id, first_member),
+        data={"weekday": "0", "start": "10:00", "end": "11:00"},
+        headers={"HX-Request": "true"},
+    )
+    client.post(
+        _interval_url(draft_id, second_member),
+        data={"weekday": "1", "start": "12:00", "end": "13:00"},
+        headers={"HX-Request": "true"},
+    )
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/members/{first_member}/delete",
+        headers={"HX-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert "Чт, 10:00–11:00" not in response.text
+    assert "Вт, 12:00–13:00" in response.text
+    with SessionLocal() as db:
+        assert db.query(ScheduleDraftMember).count() == 1
+        assert db.query(ScheduleDraftInterval).count() == 1
+
+
 def test_update_draft_event_refreshes_panels(owner, client):
-    """Событие schedule-saved перезапрашивает панели карточки черновика."""
+    """Событие schedule-saved перезапрашивает панель состава и секцию окон."""
     _create_draft(client, name="Обновляемый")
     draft_id = _draft_id_by_name("Обновляемый")
 
     page = client.get(f"/tutor/schedules/{draft_id}").text
-    for panel_id in ("draft-members", "draft-intervals", "draft-windows"):
+    for panel_id in ("draft-members", "draft-windows"):
         start = page.index(f'id="{panel_id}"')
         chunk = page[start : start + 400]
         assert 'schedule-saved from:body' in chunk
 
 
-def test_add_interval_success_triggers_schedule_changed(owner, client):
+def test_add_interval_success_triggers_schedule_changed(owner, client, student_factory):
     """Успешное добавление интервала шлёт `schedule-changed` для секции окон."""
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Событие добавления")
     draft_id = _draft_id_by_name("Событие добавления")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "16:00", "end": "18:00"},
         headers={"HX-Request": "true"},
     )
@@ -551,39 +746,97 @@ def test_add_interval_success_triggers_schedule_changed(owner, client):
     assert "Вт, 16:00–18:00" in response.text
 
 
-def test_add_interval_error_has_no_schedule_changed(owner, client):
+def test_add_interval_error_has_no_schedule_changed(owner, client, student_factory):
     """Ошибка добавления событие не шлёт: список интервалов не изменился."""
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Ошибка события")
     draft_id = _draft_id_by_name("Ошибка события")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        _interval_url(draft_id, member_id),
         data={"weekday": "1", "start": "18:00", "end": "16:00"},
         headers={"HX-Request": "true"},
     )
     assert "HX-Trigger" not in response.headers
 
 
-def test_delete_interval_triggers_schedule_changed(owner, client):
+def test_delete_interval_triggers_schedule_changed(owner, client, student_factory):
     """Успешное удаление интервала тоже шлёт `schedule-changed`."""
+    student_id = student_factory(tutor_id=owner)
     _create_draft(client, name="Событие удаления")
     draft_id = _draft_id_by_name("Событие удаления")
     client.post(
-        f"/tutor/schedules/{draft_id}/intervals",
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    member_id = _member_id(draft_id)
+    client.post(
+        _interval_url(draft_id, member_id),
         data={"weekday": "2", "start": "14:00", "end": "15:00"},
         headers={"HX-Request": "true"},
     )
     with SessionLocal() as db:
         interval_id = (
             db.query(ScheduleDraftInterval)
-            .filter_by(draft_id=draft_id)
+            .filter_by(member_id=member_id)
             .one()
             .id
         )
 
     response = client.post(
-        f"/tutor/schedules/{draft_id}/intervals/{interval_id}/delete",
+        _interval_url(draft_id, member_id, f"/{interval_id}/delete"),
         headers={"HX-Request": "true"},
     )
     assert response.status_code == 200
     assert response.headers["HX-Trigger"] == "schedule-changed"
+
+
+def test_member_change_resets_windows(owner, client, student_factory):
+    """Изменение состава шлёт `schedule-changed`: доступность изменилась."""
+    student_id = student_factory(tutor_id=owner)
+    _create_draft(client, name="Сброс по составу")
+    draft_id = _draft_id_by_name("Сброс по составу")
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    assert response.headers["HX-Trigger"] == "schedule-changed"
+
+    with SessionLocal() as db:
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
+    delete_response = client.post(
+        f"/tutor/schedules/{draft_id}/members/{member_id}/delete",
+        headers={"HX-Request": "true"},
+    )
+    assert delete_response.headers["HX-Trigger"] == "schedule-changed"
+
+
+def test_member_add_error_has_no_schedule_changed(owner, client, student_factory):
+    """Ошибка изменения состава событие не шлёт: состав не изменился."""
+    student_id = student_factory(tutor_id=owner)
+    _create_draft(client, name="Ошибка состава")
+    draft_id = _draft_id_by_name("Ошибка состава")
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    assert "Ученик уже в черновике." in response.text
+    assert "HX-Trigger" not in response.headers

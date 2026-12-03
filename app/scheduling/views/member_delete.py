@@ -1,8 +1,10 @@
 """Удаление ученика из черновика: мгновенное htmx-действие.
 
-Членство удаляется, сама запись ученика не затрагивается. Ответ —
-партиал списка; без JS — 303 на страницу черновика. Чужая строка
-участника отвечает как отсутствующая (404).
+Членство удаляется, сама запись ученика не затрагивается, его интервалы
+уезжают каскадом вместе со строкой участника. Ответ — партиал списка;
+без JS — 303 на страницу черновика. Чужая строка участника отвечает как
+отсутствующая (404). Успешный htmx-ответ шлёт `schedule-changed`:
+доступность черновика изменилась, секция окон сбрасывается в подсказку.
 """
 
 from fastapi import APIRouter, Depends, Request
@@ -43,8 +45,12 @@ def member_delete(
         return RedirectResponse(
             url=f"/tutor/schedules/{draft.id}", status_code=303
         )
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request,
         "scheduling/_members.html",
         members_panel_context(db, tutor_id, draft),
     )
+    # Состав — вход движка пересечения: ушедший участник меняет
+    # результат, секция окон сбрасывается в подсказку.
+    response.headers["HX-Trigger"] = "schedule-changed"
+    return response

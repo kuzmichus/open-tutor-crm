@@ -14,6 +14,12 @@ TOCRM-79). Отметка недоступности не имеет време�
 Интервалы уроков переводятся в локальные минуты суток и прижимаются к
 `[0, 1440)`: занятие, начавшееся накануне и перешедшее через полночь,
 вычитает утренние минуты следующего дня, а не теряется.
+
+Доступность участника — объединение его интервалов дня недели; общий
+шаблон дня — пересечение объединений всех участников черновика
+(строго всех; подбор по подмножествам состава вне объёма). Участник
+без интервалов обнуляет результат без различения причин — причина
+видна на карточке черновика у его строки.
 """
 
 from datetime import date, datetime, timedelta
@@ -28,7 +34,7 @@ from app.common.services.tutor_time import (
 )
 from app.lesson.models.lesson import Lesson
 from app.scheduling.models.schedule_draft import ScheduleDraft
-from app.scheduling.services.drafts import list_intervals
+from app.scheduling.services.drafts import list_intervals_by_member
 from app.scheduling.services.plan_windows import (
     MINUTES_PER_DAY,
     merge_intervals,
@@ -135,13 +141,71 @@ def horizon_days(today: date) -> list[date]:
     return [start + timedelta(days=offset) for offset in range(HORIZON_DAYS)]
 
 
-def week_template(intervals: list) -> dict[int, list[tuple[int, int]]]:
-    """Шаблон недели черновика: `weekday → [(start_min, end_min), …]`."""
+def intersect_intervals(
+    first: list[tuple[int, int]], second: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Пересечение двух списков полуинтервалов (оба уже отсортированы).
+
+    Двухуказательный проход: касание границ не даёт отрезка, отрезок
+    нулевой длины отбрасывается.
+    """
+    result: list[tuple[int, int]] = []
+    i, j = 0, 0
+    while i < len(first) and j < len(second):
+        start = max(first[i][0], second[j][0])
+        end = min(first[i][1], second[j][1])
+        if start < end:
+            result.append((start, end))
+        if first[i][1] <= second[j][1]:
+            i += 1
+        else:
+            j += 1
+    return result
+
+
+def week_template_by_member(
+    intervals_by_member: dict[str, list],
+) -> dict[int, list[tuple[int, int]]]:
+    """Общий шаблон недели: объединение интервалов каждого участника,
+    затем пересечение объединений всех участников.
+
+    Участник без интервалов (или без интервалов конкретного дня)
+    обнуляет этот день: доступность черновика — строго пересечение
+    всех участников. Черновик без участников даёт пустой шаблон.
+    """
+    if not intervals_by_member:
+        return {}
+
+    # Объединение внутри участника: его пересекающиеся и касающиеся
+    # собственные окна склеиваются в один отрезок.
+    member_days: dict[str, dict[int, list[tuple[int, int]]]] = {}
+    for member_id, intervals in intervals_by_member.items():
+        day_intervals: dict[int, list[tuple[int, int]]] = {}
+        for interval in intervals:
+            day_intervals.setdefault(interval.weekday, []).append(
+                (interval.start_min, interval.end_min)
+            )
+        member_days[member_id] = {
+            weekday: merge_intervals(spans)
+            for weekday, spans in day_intervals.items()
+        }
+
+    # Пересечение объединений: день остаётся кандидатом, только если у
+    # каждого участника есть интервалы этого дня недели.
     template: dict[int, list[tuple[int, int]]] = {}
-    for interval in intervals:
-        template.setdefault(interval.weekday, []).append(
-            (interval.start_min, interval.end_min)
-        )
+    for weekday in range(7):
+        per_member = [
+            days[weekday] for days in member_days.values() if weekday in days
+        ]
+        if len(per_member) != len(member_days):
+            continue
+        common = per_member[0]
+        for spans in per_member[1:]:
+            common = intersect_intervals(common, spans)
+            if not common:
+                break
+        if common:
+            template[weekday] = common
     return template
 
 
@@ -185,7 +249,8 @@ def plan_windows(db: Session, draft: ScheduleDraft) -> list[PlannedWindow]:
         if tutor is None:
             return []
         settings = get_settings(db, draft.tutor_id)
-        template = week_template(list_intervals(db, draft.id))
+        grouped = list_intervals_by_member(db, draft.id)
+        template = week_template_by_member(grouped)
         days = horizon_days(today_local(tutor))
 
         # Границы горизонта — локальные сутки, переведённые в UTC по

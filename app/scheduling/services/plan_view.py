@@ -6,8 +6,9 @@
 подсказку, не читая интервалы и не считая окна.
 
 Движок различает пустоту единым исходом, поэтому причины поясняет этот
-сервис: наличие интервалов проверяется существующей выборкой
-`drafts.list_intervals`, а не меняет контракт TOCRM-81.
+сервис: наличие интервалов проверяется по участникам через пакетную
+выборку `drafts.list_intervals_by_member` (интервалы принадлежат
+участникам, и пустой словарь-группировка не означает «интервалов нет»).
 """
 
 from sqlalchemy.orm import Session
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.common.services.plural import plural
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.services import availability
-from app.scheduling.services.drafts import list_intervals
+from app.scheduling.services.drafts import list_intervals_by_member
 
 # Подпись горизонта: она объясняет, какие недели проверены.
 HORIZON_LABEL = "4 недели со следующего понедельника"
@@ -62,7 +63,7 @@ def windows_context(
     slots = availability.plan_windows(db, draft)
 
     if not slots:
-        if not list_intervals(db, draft.id):
+        if not any(list_intervals_by_member(db, draft.id).values()):
             return {
                 "draft": draft,
                 "windows_state": STATE_NO_INTERVALS,

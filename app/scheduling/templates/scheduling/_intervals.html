@@ -1,18 +1,19 @@
-{# Панель интервалов черновика: список и добавление строкой.
+{# Интервалы одного участника черновика: список и добавление строкой.
 
-   Контекст: draft, intervals, interval_form (weekday, start, end),
-   interval_errors.
+   Контекст: draft, member_id, member_name (из _members.html; при
+   отдельном GET его нет — подпись принадлежности опускается),
+   intervals, interval_form (weekday, start, end), interval_errors.
 
-   Добавление — обычная форма с `input[type=time]` (точность до минуты):
-   успех возвращает партиал списка, ошибка — эту же панель с сообщением
-   и введёнными значениями. Редактирования нет: изменить = удалить и
-   добавить. #}
-<section class="schedule-block" aria-labelledby="draft-intervals-title">
-    <div class="schedule-block__head">
-        <h2 class="schedule-block__title" id="draft-intervals-title">
-            Интервалы
-        </h2>
-    </div>
+   Блок включается под строкой участника и адресуется контейнером
+   `member-intervals-{member_id}`: добавление — POST на
+   `.../members/{member_id}/intervals`, удаление — на `.../delete`.
+   Ошибка возвращает этот же блок с сообщением и введёнными значениями.
+   Редактирования нет: изменить = удалить и добавить. #}
+<div class="schedule-intervals"
+     {% if member_name %}aria-label="Интервалы: {{ member_name }}"{% endif %}>
+    {% if member_name %}
+    <p class="schedule-intervals__owner">Интервалы: {{ member_name }}</p>
+    {% endif %}
 
     {% for message in interval_errors %}
     <p class="error" role="alert">{{ message }}</p>
@@ -28,9 +29,9 @@
                 </span>
             </div>
             <form method="post"
-                  action="/tutor/schedules/{{ draft.id }}/intervals/{{ interval.id }}/delete"
-                  hx-post="/tutor/schedules/{{ draft.id }}/intervals/{{ interval.id }}/delete"
-                  hx-target="#draft-intervals"
+                  action="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals/{{ interval.id }}/delete"
+                  hx-post="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals/{{ interval.id }}/delete"
+                  hx-target="#member-intervals-{{ member_id }}"
                   hx-swap="innerHTML">
                 <button class="btn btn--ghost btn--sm" type="submit">
                     <i data-lucide="x"></i>
@@ -41,7 +42,9 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="schedule-empty">Интервалов пока нет — добавьте день и время.</p>
+    <p class="schedule-empty schedule-intervals__empty">
+        Интервалов пока нет — добавьте день и время.
+    </p>
     {% endif %}
 
     {# Без `required`: проверки — серверные, и браузерная валидация
@@ -49,9 +52,9 @@
        формы. Незаполненный день/время сервер называет по имени. #}
     <form class="schedule-interval-form"
           method="post"
-          action="/tutor/schedules/{{ draft.id }}/intervals"
-          hx-post="/tutor/schedules/{{ draft.id }}/intervals"
-          hx-target="#draft-intervals"
+          action="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals"
+          hx-post="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals"
+          hx-target="#member-intervals-{{ member_id }}"
           hx-swap="innerHTML"
           novalidate>
         <label class="schedule-interval-form__field">
@@ -81,4 +84,4 @@
             Добавить
         </button>
     </form>
-</section>
+</div>

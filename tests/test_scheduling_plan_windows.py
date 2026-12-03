@@ -15,15 +15,19 @@ import pytest
 from app.database import SessionLocal
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.models.schedule_draft_interval import ScheduleDraftInterval
+from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 from app.scheduling.services import availability
 from app.scheduling.services.availability import (
     clip_to_workday,
     horizon_days,
+    intersect_intervals,
     local_minute_span,
     merge_intervals,
     subtract_intervals,
+    week_template_by_member,
 )
 from app.scheduling.services.plan_windows import plan_windows
+from app.student.models.student import Student
 
 MONDAY = date(2026, 10, 12)
 TODAY_MONDAY = date(2026, 10, 5)
@@ -312,6 +316,85 @@ def test_clip_to_workday_and_broken_bounds():
     assert clip_to_workday([(480, 1200)], 600, 600) == []
 
 
+def test_intersect_intervals_keeps_only_common_part():
+    """Пересечение двух списков оставляет общие отрезки и не даёт нулевых."""
+    assert intersect_intervals([(600, 720)], [(660, 840)]) == [(660, 720)]
+    assert intersect_intervals([(600, 700)], [(700, 800)]) == []
+    assert intersect_intervals([(600, 700), (800, 900)], [(650, 850)]) == [
+        (650, 700),
+        (800, 850),
+    ]
+
+
+class _Interval:
+    """Минимальный интервал для чистых функций шаблона недели."""
+
+    def __init__(self, weekday: int, start_min: int, end_min: int):
+        self.weekday = weekday
+        self.start_min = start_min
+        self.end_min = end_min
+
+
+def test_week_template_unions_intervals_inside_member():
+    """Интервалы одного участника объединяются, включая касание границ."""
+    template = week_template_by_member(
+        {"a": [_Interval(0, 600, 700), _Interval(0, 700, 800)]}
+    )
+
+    assert template == {0: [(600, 800)]}
+
+
+def test_week_template_intersects_members():
+    """Общий шаблон — пересечение объединений всех участников."""
+    template = week_template_by_member(
+        {
+            "a": [_Interval(0, 600, 720)],
+            "b": [_Interval(0, 660, 840)],
+        }
+    )
+
+    assert template == {0: [(660, 720)]}
+
+
+def test_week_template_three_members_strict_intersection():
+    """Пересечение строго всех участников, а не попарное."""
+    template = week_template_by_member(
+        {
+            "a": [_Interval(0, 600, 900)],
+            "b": [_Interval(0, 700, 1000)],
+            "c": [_Interval(0, 800, 1100)],
+        }
+    )
+
+    assert template == {0: [(800, 900)]}
+
+
+def test_week_template_member_without_day_drops_day():
+    """Участник без интервалов дня обнуляет этот день."""
+    template = week_template_by_member(
+        {
+            "a": [_Interval(0, 600, 700), _Interval(1, 600, 700)],
+            "b": [_Interval(0, 650, 750)],
+        }
+    )
+
+    assert template == {0: [(650, 700)]}
+
+
+def test_week_template_member_without_intervals_drops_everything():
+    """Участник без интервалов вообще обнуляет весь шаблон."""
+    template = week_template_by_member(
+        {"a": [_Interval(0, 600, 700)], "b": []}
+    )
+
+    assert template == {}
+
+
+def test_week_template_without_members_is_empty():
+    """Черновик без участников даёт пустой шаблон."""
+    assert week_template_by_member({}) == {}
+
+
 def test_local_minute_span_clamps_neighbours():
     """Урок накануне оставляет утру только перешедшую часть."""
     tutor = _Tutor("UTC")
@@ -353,13 +436,20 @@ def _create_draft(
     tutor_id: str,
     *,
     intervals: tuple[tuple[int, int, int], ...] = ((0, 600, 1080),),
+    member_intervals: tuple[tuple[tuple[int, int, int], ...], ...] | None = None,
     duration_min: int = 60,
     lessons_per_week: int = 1,
     name: str = "Черновик ОГЭ",
     min_members: int = 1,
     max_members: int = 4,
 ) -> str:
-    """Черновик с интервалами для интеграционных тестов."""
+    """Черновик с участниками и их интервалами для интеграционных тестов.
+
+    `intervals` — интервалы единственного участника; `member_intervals`
+    задаёт интервалы каждого участника отдельно (приоритетнее) и создаёт
+    столько участников, сколько групп передано.
+    """
+    groups = member_intervals if member_intervals is not None else (intervals,)
     with SessionLocal() as db:
         draft = ScheduleDraft(
             tutor_id=tutor_id,
@@ -371,15 +461,24 @@ def _create_draft(
         )
         db.add(draft)
         db.flush()
-        for weekday, start_min, end_min in intervals:
-            db.add(
-                ScheduleDraftInterval(
-                    draft_id=draft.id,
-                    weekday=weekday,
-                    start_min=start_min,
-                    end_min=end_min,
-                )
+        for index, group in enumerate(groups):
+            student = Student(tutor_id=tutor_id, first_name=f"Участник {index}")
+            db.add(student)
+            db.flush()
+            member = ScheduleDraftMember(
+                draft_id=draft.id, student_id=student.id
             )
+            db.add(member)
+            db.flush()
+            for weekday, start_min, end_min in group:
+                db.add(
+                    ScheduleDraftInterval(
+                        member_id=member.id,
+                        weekday=weekday,
+                        start_min=start_min,
+                        end_min=end_min,
+                    )
+                )
         db.commit()
         return draft.id
 
@@ -532,13 +631,261 @@ def test_works_without_saved_settings(tutor_factory, monday_today):
 
 
 def test_member_bounds_do_not_filter_windows(tutor_factory, monday_today):
-    """Движок не смотрит на min/max состава: учеников может быть ноль."""
+    """Движок не смотрит на min/max состава: границы не отсекают участников."""
     tutor_id = tutor_factory()
     draft_id = _create_draft(tutor_id, min_members=2, max_members=4)
 
     result = _plan(draft_id)
 
     assert len(result) == 1
+
+
+def test_draft_without_members_gives_empty_result(tutor_factory, monday_today):
+    """Черновик без участников — пустой результат без падения."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(tutor_id, member_intervals=())
+
+    assert _plan(draft_id) == []
+
+
+def test_member_without_intervals_gives_empty_result(
+    tutor_factory, monday_today
+):
+    """Участник без интервалов молча обнуляет подбор."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(((0, 600, 1080),), ()),
+    )
+
+    assert _plan(draft_id) == []
+
+
+def test_member_without_weekday_interval_gives_empty_result(
+    tutor_factory, monday_today
+):
+    """Участник без интервалов конкретного дня обнуляет этот день."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 1080),),
+            ((1, 600, 1080),),
+        ),
+    )
+
+    assert _plan(draft_id) == []
+
+
+def test_union_inside_member_expands_day(tutor_factory, monday_today):
+    """Интервалы одного участника объединяются в его доступность дня."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        intervals=((0, 600, 700), (0, 700, 1080)),
+    )
+
+    result = _plan(draft_id)
+
+    assert len(result) == 1
+    assert result[0].width_min == 4 * 480
+
+
+def test_intersection_of_two_members(tutor_factory, monday_today):
+    """Общий шаблон — пересечение доступности двух участников."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 720),),
+            ((0, 660, 840),),
+        ),
+    )
+
+    result = _plan(draft_id)
+
+    assert len(result) == 1
+    assert result[0].weekday == 0
+    assert result[0].start_min == 660
+    assert result[0].width_min == 4 * 60
+
+
+def test_intersection_of_three_members(tutor_factory, monday_today):
+    """Пересечение строго всех участников: третий сужает общий шаблон."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 900),),
+            ((0, 700, 1000),),
+            ((0, 800, 1100),),
+        ),
+    )
+
+    result = _plan(draft_id)
+
+    # Сетка 15 минут: 13:20 поднимается до 13:30, ширина дня 100 минут.
+    assert result[0].start_min == 810
+    assert result[0].width_min == 4 * 100
+
+
+def test_intersection_uses_all_members_regardless_of_min_members(
+    tutor_factory, monday_today
+):
+    """Пересечение по всем участникам, даже если min_members меньше состава."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 900),),
+            ((0, 800, 1000),),
+        ),
+        min_members=1,
+    )
+
+    result = _plan(draft_id)
+
+    # Сетка 15 минут: 13:20 поднимается до 13:30, ширина дня 100 минут.
+    assert result[0].start_min == 810
+    assert result[0].width_min == 4 * 100
+
+
+def test_non_intersecting_members_give_empty_result(tutor_factory, monday_today):
+    """Нет общей минуты — нет и кандидатов."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 700),),
+            ((0, 800, 900),),
+        ),
+    )
+
+    assert _plan(draft_id) == []
+
+
+def test_member_touching_boundaries_gives_empty_result(
+    tutor_factory, monday_today
+):
+    """Касание границ пересечением не считается."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 700),),
+            ((0, 700, 800),),
+        ),
+    )
+
+    assert _plan(draft_id) == []
+
+
+def test_intersection_keeps_several_separate_windows(tutor_factory, monday_today):
+    """Общее пересечение может дать несколько раздельных окон одного дня."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 720), (0, 800, 920)),
+            ((0, 650, 920),),
+        ),
+        lessons_per_week=1,
+    )
+
+    result = _plan(draft_id)
+
+    # Пересечение: 650–720 и 800–920; ширина дня (70 + 120) × 4 даты.
+    assert len(result) == 1
+    assert result[0].start_min == 660
+    assert result[0].width_min == 4 * 190
+
+
+def test_intersection_is_independent_of_member_order(tutor_factory, monday_today):
+    """Порядок участников не влияет на результат пересечения."""
+    tutor_id = tutor_factory()
+    first = _create_draft(
+        tutor_id,
+        name="Порядок А",
+        member_intervals=(
+            ((0, 600, 900),),
+            ((0, 800, 1000),),
+        ),
+    )
+    second = _create_draft(
+        tutor_id,
+        name="Порядок Б",
+        member_intervals=(
+            ((0, 800, 1000),),
+            ((0, 600, 900),),
+        ),
+    )
+
+    assert _plan(first) == _plan(second)
+
+
+def test_intersection_does_not_double_width(tutor_factory, monday_today):
+    """Пересечение не задваивает ширину: общий отрезок считается один раз."""
+    tutor_id = tutor_factory()
+    draft_id = _create_draft(
+        tutor_id,
+        member_intervals=(
+            ((0, 600, 900), (0, 700, 1000)),
+            ((0, 600, 900),),
+        ),
+    )
+
+    result = _plan(draft_id)
+
+    # У первого участника объединение 600–1000, пересечение — 600–900.
+    assert result[0].width_min == 4 * 300
+
+
+def _count_queries(action) -> int:
+    """Считает SQL-запросы, выполненные `action`."""
+    from sqlalchemy import event
+
+    from app.database import engine
+
+    counter = {"count": 0}
+
+    def _on_execute(*args, **kwargs):
+        counter["count"] += 1
+
+    event.listen(engine, "before_cursor_execute", _on_execute)
+    try:
+        action()
+    finally:
+        event.remove(engine, "before_cursor_execute", _on_execute)
+    return counter["count"]
+
+
+def test_interval_query_count_does_not_grow_with_members(
+    tutor_factory, monday_today
+):
+    """Пакетная выборка интервалов по участникам не даёт N+1."""
+    tutor_id = tutor_factory()
+    one = _create_draft(tutor_id, name="Один участник")
+    many = _create_draft(
+        tutor_id,
+        name="Много участников",
+        member_intervals=tuple(
+            ((0, 600, 1080),) for _ in range(8)
+        ),
+    )
+
+    with SessionLocal() as db:
+        one_count = _count_queries(
+            lambda: availability.plan_windows(db, db.get(ScheduleDraft, one))
+        )
+    with SessionLocal() as db:
+        many_count = _count_queries(
+            lambda: availability.plan_windows(db, db.get(ScheduleDraft, many))
+        )
+
+    assert many_count == one_count, (
+        f"запросов на восемь участников {many_count}, на одного {one_count}: "
+        "появился N+1"
+    )
 
 
 def test_slots_do_not_reduce_window(tutor_factory, slot_factory, monday_today):

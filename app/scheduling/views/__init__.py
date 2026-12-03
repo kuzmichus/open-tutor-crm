@@ -14,9 +14,9 @@
 - `GET /tutor/schedules/{draft_id}/members` — партиал состава;
 - `POST /tutor/schedules/{draft_id}/members` — добавление ученика;
 - `POST /tutor/schedules/{draft_id}/members/{member_id}/delete`;
-- `GET /tutor/schedules/{draft_id}/intervals` — партиал интервалов;
-- `POST /tutor/schedules/{draft_id}/intervals` — добавление интервала;
-- `POST /tutor/schedules/{draft_id}/intervals/{interval_id}/delete`;
+- `GET .../members/{member_id}/intervals` — партиал интервалов участника;
+- `POST .../members/{member_id}/intervals` — добавление интервала участнику;
+- `POST .../members/{member_id}/intervals/{interval_id}/delete`;
 - `GET /tutor/schedules/{draft_id}/windows` — партиал предложенных окон.
 
 Статические пути (`/list`, `/new`) подключаются до `/{draft_id}`, иначе
