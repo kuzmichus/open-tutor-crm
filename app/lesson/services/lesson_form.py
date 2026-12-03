@@ -43,6 +43,7 @@ from app.lesson.services.presentation import (
     format_time_span,
 )
 from app.lesson.services.until_presets import until_presets
+from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.student.models.student import Student
 from app.student.services.presentation import student_full_name
 from app.tutor.services.settings import default_lesson_duration
@@ -418,6 +419,16 @@ def lesson_form_context(
     """
     values = _form_values(lesson, data, tutor)
 
+    # Предзаполнение панели расписания из окна планирования (TOCRM-83):
+    # слоты, repeat, интервал и дата окончания уходят в Alpine-состояние
+    # через `form_config`, а не в поля напрямую — панель рендерится
+    # Alpine из `slots`, скрытое поле заполняется `slotsValue()`.
+    prefill_slots = data.get("slots") if (lesson is None and data) else None
+    prefill_repeat = bool(data.get("repeat")) if (lesson is None and data) else False
+    prefill_interval = (
+        data.get("interval_weeks") if (lesson is None and data) else None
+    )
+
     # Создание без явной длительности: предвыбираем настройку профиля
     # (вкладка «Календарь»). Присланное значение (`?duration_min=`, данные
     # после ошибки валидации) остаётся приоритетным; правку не трогаем.
@@ -486,6 +497,11 @@ def lesson_form_context(
             # Alpine-состояние блока «Присутствие» (design D6): участники
             # и сохранённые отметки приходят конфигом, как у слотов.
             "attendance": attendance_participants,
+            # Предзаполнение панели расписания (TOCRM-83): серия из окна
+            # планирования приходит готовым набором слотов.
+            "repeat": prefill_repeat,
+            "slots": prefill_slots or [],
+            "intervalWeeks": prefill_interval,
         },
         # Баннер недоступности: отдельно от `errors` (design.md D5, п. 3).
         "unavailable_warning": unavailable_warning or {},

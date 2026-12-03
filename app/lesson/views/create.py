@@ -1,10 +1,35 @@
-"""Создание урока: модальная форма (GET) и сохранение (POST).
+"""Создание урока: форма (GET), сохранение (POST) и переход из окна.
 
-GET `/tutor/lessons/new` — фрагмент `lesson/_form.html` в контейнер
-`#modal` (кнопка «Создать урок» на странице списка). POST принимает
-форму: одиночный урок либо, при включённом «Повторять урок», серия
-одним коммитом (`lesson_writer`). Успех — пустое тело закрывает модалку
-свопом, а событие `lesson-saved` обновляет таблицу списка.
+GET `/tutor/lessons/new` — два ответа по виду запроса (правило AGENTS.md
+«без `HX-Request` POST отвечает 303»): фрагмент `lesson/_form.html` в
+контейнер `#modal` для htmx (кнопка «Создать урок» на странице списка,
+календарь, окно записи) и полноценная страница `form_page.html` с теми
+же полями для обычной навигации — по ней приходит переход «Создать
+занятия» из черновика расписания (TOCRM-83).
+
+Предзаполнение:
+
+- `?starts_at=` (из календаря) — «Начало»; значение трактуется как
+  настенное время в зоне педагога; некорректное просто игнорируется;
+- `?duration_min=` (из окна для записи) — «Длительность» из закрытого
+  списка, вне списка игнорируется;
+- `?group_id&draft_id&weekday&start_min` (из POST «Создать занятия»,
+  TOCRM-83) — цель-группа, тип «Групповой», серия с одним слотом,
+  интервал и дата окончания из `schedule_prefill.window_prefill`.
+  Чужие/несуществующие id и мусорный query игнорируются: предзаполнение
+  — удобство, а не источник истины.
+
+POST принимает форму: одиночный урок либо, при включённом «Повторять
+урок», серия. Успех — пустое тело закрывает модалку свопом (htmx) или
+303 на список (обычная отправка), событие `lesson-saved` обновляет
+таблицу списка.
+
+Очистка черновика (TOCRM-83): если в форме пришёл свой `draft_id` и
+успешно сохранена **полная** групповая серия (интервал — неделя, разных
+недельных слотов не меньше `draft.lessons_per_week`), участники удаляются
+из черновика той же транзакцией, что и серия. Одиночный урок, неполное
+расписание и ошибки — состав не трогается. Невалидный/чужой `draft_id`
+не ломает сохранение: контекст игнорируется.
 
 Цель урока проверяется на принадлежность репетитору (`validate_targets`):
 иначе можно было бы «подложить» урок чужому ученику или группе.
@@ -16,11 +41,11 @@ GET `/tutor/lessons/new` — фрагмент `lesson/_form.html` в конте�
 """
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.common.access import require_tutor_id
-from app.common.responses import saved_response
+from app.common.responses import is_htmx, saved_response
 from app.database import get_db
 from app.gcalendar.services.sync import sync_lessons
 from app.lesson.services.lesson_form import (
@@ -31,10 +56,14 @@ from app.lesson.services.lesson_form import (
     validate_targets,
 )
 from app.lesson.services.lesson_writer import create_series, create_single_lesson
+from app.lesson.services.schedule_prefill import window_prefill
 from app.lesson.services.unavailability_check import (
     lesson_unavailability_warning,
     warning_context,
 )
+from app.scheduling.models.schedule_draft import ScheduleDraft
+from app.scheduling.services.access import get_owned_schedule_draft
+from app.scheduling.services.members import clear_members
 from app.templating import templates
 from app.tutor.models.tutor import Tutor
 
@@ -43,27 +72,44 @@ router = APIRouter()
 LESSONS_URL = "/tutor/lessons"
 
 
+def _render_form(
+    request: Request,
+    db: Session,
+    tutor: Tutor,
+    **context_kwargs,
+) -> HTMLResponse:
+    """Форма урока в нужном виде: модальный фрагмент или полная страница.
+
+    Один контекст на оба вида: полная страница оборачивает общий фрагмент
+    полей в `base.html` и не дублирует бизнес-поля.
+    """
+    context = lesson_form_context(db, tutor=tutor, **context_kwargs)
+    if is_htmx(request):
+        return templates.TemplateResponse(request, "lesson/_form.html", context)
+    return templates.TemplateResponse(request, "lesson/form_page.html", context)
+
+
 @router.get(f"{LESSONS_URL}/new", response_class=HTMLResponse)
 def new_lesson_form(
     request: Request,
     starts_at: str | None = None,
     duration_min: str | None = None,
     ack_unavailable: str | None = None,
+    group_id: str | None = None,
+    draft_id: str | None = None,
+    weekday: str | None = None,
+    start_min: str | None = None,
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
-    """Пустая форма создания для вставки в контейнер `#modal`.
+    """Форма создания: модальный фрагмент (htmx) или полная страница.
 
-    `?starts_at=` (из календаря) предзаполняет «Начало»: значение
-    трактуется как настенное время в зоне педагога; некорректное
-    значение просто игнорируется — форма открывается пустой.
-    `?duration_min=` (из окна для записи) предзаполняет «Длительность»:
-    урок из окна должен совпасть с окном по времени, иначе окно останется
-    «Свободно» рядом с созданным уроком (спека calendar, «Префилл из
-    окна»). Значение вне `LESSON_DURATIONS` игнорируется.
-    `?ack_unavailable=1` приходит из календаря после клиентского
-    подтверждения и переносится скрытым полем: повторно сервер не
-    спрашивает (design.md D5, п. 4), но проверку всё равно выполняет.
+    Про параметры `starts_at`/`duration_min`/`ack_unavailable` — см.
+    docstring модуля; про `group_id`/`draft_id`/`weekday`/`start_min` —
+    в `schedule_prefill`. `?ack_unavailable=1` приходит из календаря
+    после клиентского подтверждения и переносится скрытым полем:
+    повторно сервер не спрашивает (design.md D5, п. 4), но проверку
+    всё равно выполняет.
     """
     tutor = db.get(Tutor, tutor_id)
     prefill = parse_starts_at(starts_at, tutor)
@@ -72,17 +118,67 @@ def new_lesson_form(
         key: value
         for key, value in (("starts_at", prefill), ("duration_min", duration))
         if value is not None
-    } or None
-    return templates.TemplateResponse(
-        request,
-        "lesson/_form.html",
-        lesson_form_context(
+    }
+    # Переход из черновика (TOCRM-83): поверх календарного префилла —
+    # окно планирования; не разрешившиеся значения игнорируются сервисом.
+    data.update(
+        window_prefill(
             db,
-            tutor=tutor,
-            data=data,
-            ack_unavailable=ack_unavailable in {"1", "on", "true", "yes"},
-        ),
+            tutor,
+            group_id=group_id,
+            draft_id=draft_id,
+            weekday=weekday,
+            start_min=start_min,
+        )
+        or {}
     )
+    return _render_form(
+        request,
+        db,
+        tutor,
+        data=data or None,
+        ack_unavailable=ack_unavailable in {"1", "on", "true", "yes"},
+    )
+
+
+def _draft_for_cleanup(
+    db: Session, draft_id: str | None, tutor_id: str
+) -> ScheduleDraft | None:
+    """Свой черновик для очистки после сохранения; иначе None (TOCRM-83).
+
+    `draft_id` — необязательный контекст: чужой и несуществующий
+    игнорируются (не 404), сохранение урока не зависит от него.
+    """
+    if not draft_id:
+        return None
+    try:
+        return get_owned_schedule_draft(db, draft_id, tutor_id)
+    except Exception:
+        return None
+
+
+def _series_is_complete(data: dict, draft: ScheduleDraft) -> bool:
+    """Полная групповая серия: неделя и слотов не меньше требуемых.
+
+    Считаются **разные** нормализованные недельные слоты: дубли одного
+    слота не дают ложной полноты, а число материализованных дат одного
+    слота не равно числу занятий в неделю. `interval_weeks=1` обязателен:
+    серия с интервалом в две недели не даёт `lessons_per_week` занятий
+    в неделю. Накопление между разными сохранениями не реализуется
+    (согласовано в плане реализации).
+    """
+    if not data.get("repeat") or (data.get("interval_weeks") or 1) != 1:
+        return False
+    slots = data.get("slots") or []
+    unique = {
+        (
+            slot["weekday"],
+            slot["start_time"],
+            slot["end_time"],
+        )
+        for slot in slots
+    }
+    return len(unique) >= draft.lessons_per_week
 
 
 @router.post(LESSONS_URL, response_class=HTMLResponse)
@@ -106,34 +202,46 @@ async def create_lesson_view(
     # тесты и будущие импорты), поэтому гасим его здесь, а не в writer'е.
     data["status"] = None
 
+    # Черновик для очистки проверяется до записи: невалидный контекст не
+    # ломает сохранение (TOCRM-83), а валидный нужен в той же транзакции.
+    draft = _draft_for_cleanup(db, form.get("draft_id"), tutor_id)
+
     # Предупреждение считается до записи: уроки не должны создаваться,
     # пока пользователь не подтвердил постановку в отмеченный день (D5).
     warning = None
     if not errors and not data.get("ack_unavailable"):
         warning = lesson_unavailability_warning(db, tutor_id, data, tutor)
 
+    lessons: list = []
     if not errors and warning is None:
         if data["repeat"]:
-            lessons, errors = create_series(db, data, tutor)
+            # Атомарность очистки (TOCRM-83): серия коммитится вместе с
+            # удалением участников одной транзакцией; при ошибке откат
+            # затирает обе операции, ранее созданная группа остаётся.
+            lessons, errors = create_series(db, data, tutor, commit=draft is None)
+            if not errors and draft is not None and _series_is_complete(data, draft):
+                clear_members(db, draft)
+                db.commit()
+            elif not errors:
+                # Серия валидна, но полнота не достигнута: подтверждаем
+                # серию без очистки — отдельной транзакцией, как прежде.
+                db.commit()
         else:
             lesson, errors = create_single_lesson(db, data, tutor)
             lessons = [lesson] if lesson is not None else []
         if not errors:
-            # Уроки уже сохранены своей транзакцией: синхронизация с Google
-            # best-effort и не ломает создание (design D2, D10).
+            # Уроки уже сохранены: синхронизация с Google best-effort
+            # и не ломает создание (design D2, D10).
             sync_lessons(db, tutor, lessons)
 
     if errors or warning is not None:
-        return templates.TemplateResponse(
+        return _render_form(
             request,
-            "lesson/_form.html",
-            lesson_form_context(
-                db,
-                tutor=tutor,
-                data=data,
-                errors=errors,
-                unavailable_warning=warning_context(warning),
-            ),
+            db,
+            tutor,
+            data=data,
+            errors=errors,
+            unavailable_warning=warning_context(warning),
         )
 
     return saved_response(request, "lesson-saved", LESSONS_URL)

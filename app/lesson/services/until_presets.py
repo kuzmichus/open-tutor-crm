@@ -69,3 +69,36 @@ def until_presets(db: Session, tutor) -> list[dict]:
             }
         )
     return presets
+
+
+def nearest_strict_future_quarter(db: Session, tutor) -> str | None:
+    """Ближайшая **строго** будущая четверть: дата окончания или None.
+
+    Для предзаполнения серии из окна (TOCRM-83), а не для чипов: у чипа
+    «до конца четверти» в её последний день смысл есть, а серия,
+    начинающаяся в этот же день, датой окончания, равной дате первого
+    занятия, ограничена впритык — берём следующее вхождение дня «ММ-ДД».
+    Настройки не заполнены (все поля пустые) — None: поле «Дата
+    окончания» остаётся пустым, сохранение блокирует штатная валидация.
+    """
+    settings = get_settings(db, tutor.id)
+    today = to_local(utcnow(), tutor).date()
+
+    candidates: list[date] = []
+    for field in QUARTER_FIELDS:
+        raw = getattr(settings, field)
+        if not raw:
+            continue
+        try:
+            month, day = (int(part) for part in raw.split("-"))
+        except (TypeError, ValueError):
+            continue
+        candidate = date(today.year, month, day)
+        if candidate <= today:
+            try:
+                candidate = date(today.year + 1, month, day)
+            except ValueError:
+                continue
+        candidates.append(candidate)
+
+    return min(candidates).isoformat() if candidates else None

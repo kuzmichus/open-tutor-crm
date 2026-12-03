@@ -1,0 +1,58 @@
+{# Полноценная страница формы урока (TOCRM-83): переход «Создать занятия»
+   из черновика расписания открывает GET /tutor/lessons/new как обычную
+   страницу (без htmx), здесь те же поля, что и в модалке, — общий
+   фрагмент _fields.html, без overlay и role=dialog.
+
+   Форма обычная (method/action), без Alpine-обёртки модалки: панель
+   расписания на странице показывается по классу `is-open`, который
+   ставит форма-обёртка `lessonPageForm` (lessons.js, тот же паттерн,
+   что у модального `lessonForm`, но без dialog). #}
+{% extends "base.html" %}
+{% from "lesson/_target_select.html" import target_select %}
+
+{% block title %}Новый урок{% endblock %}
+
+{# Скрипты — строго до Alpine (порядок defer в base.html): lessons.js
+   подписывается на `alpine:init` раньше обхода DOM. #}
+{% block head %}
+    <script src="/static/lessons.js" defer></script>
+{% endblock %}
+
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            {% include "_notice_banner.html" %}
+
+            <p class="back-link"><a href="/tutor/lessons">← К урокам</a></p>
+
+            <div class="page-header">
+                <h1>Новый урок</h1>
+            </div>
+
+            {% include "lesson/_form_errors.html" %}
+
+            <form class="lesson-page__form card"
+                  method="post"
+                  action="{{ action }}"
+                  x-data="lessonForm()"
+                  data-config='{{ form_config | tojson }}'>
+                {% include "lesson/_fields.html" %}
+                <div class="lesson-page__actions">
+                    <a class="btn btn--ghost" href="/tutor/lessons">Отмена</a>
+                    <button class="btn btn--primary" type="submit">Сохранить</button>
+                </div>
+            </form>
+
+            <div id="modal"></div>
+        </div>
+    </main>
+{% endblock %}
