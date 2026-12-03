@@ -40,7 +40,7 @@ POST принимает форму: одиночный урок либо, при
 подтвердит отправку (`ack_unavailable=1`).
 """
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -76,17 +76,22 @@ def _render_form(
     request: Request,
     db: Session,
     tutor: Tutor,
+    *,
+    full_page: bool = False,
     **context_kwargs,
 ) -> HTMLResponse:
     """Форма урока в нужном виде: модальный фрагмент или полная страница.
 
     Один контекст на оба вида: полная страница оборачивает общий фрагмент
-    полей в `base.html` и не дублирует бизнес-поля.
+    полей в `base.html` и не дублирует бизнес-поля. Полная страница
+    отдаётся только там, где форма открыта переходом из черновика
+    (`full_page`): остальные точки входа (список уроков, календарь, окно
+    записи) ждут в `#modal` фрагмент и при обычном GET без `HX-Request`.
     """
     context = lesson_form_context(db, tutor=tutor, **context_kwargs)
-    if is_htmx(request):
-        return templates.TemplateResponse(request, "lesson/_form.html", context)
-    return templates.TemplateResponse(request, "lesson/form_page.html", context)
+    if full_page and not is_htmx(request):
+        return templates.TemplateResponse(request, "lesson/form_page.html", context)
+    return templates.TemplateResponse(request, "lesson/_form.html", context)
 
 
 @router.get(f"{LESSONS_URL}/new", response_class=HTMLResponse)
@@ -121,21 +126,23 @@ def new_lesson_form(
     }
     # Переход из черновика (TOCRM-83): поверх календарного префилла —
     # окно планирования; не разрешившиеся значения игнорируются сервисом.
-    data.update(
-        window_prefill(
-            db,
-            tutor,
-            group_id=group_id,
-            draft_id=draft_id,
-            weekday=weekday,
-            start_min=start_min,
-        )
-        or {}
+    draft_prefill = window_prefill(
+        db,
+        tutor,
+        group_id=group_id,
+        draft_id=draft_id,
+        weekday=weekday,
+        start_min=start_min,
     )
+    data.update(draft_prefill or {})
     return _render_form(
         request,
         db,
         tutor,
+        # Страница — только у перехода из окна: везде остальное GET
+        # открывает модалку, как и раньше (её используют список, календарь
+        # и окно записи обычным, не htmx, запросом в части тестов).
+        full_page=draft_prefill is not None,
         data=data or None,
         ack_unavailable=ack_unavailable in {"1", "on", "true", "yes"},
     )
@@ -153,7 +160,9 @@ def _draft_for_cleanup(
         return None
     try:
         return get_owned_schedule_draft(db, draft_id, tutor_id)
-    except Exception:
+    except HTTPException:
+        # Чужой/несуществующий черновик — просто нет контекста очистки.
+        # Ошибки БД не глушим: сохранение урока не должно их маскировать.
         return None
 
 
@@ -164,9 +173,12 @@ def _series_is_complete(data: dict, draft: ScheduleDraft) -> bool:
     слота не дают ложной полноты, а число материализованных дат одного
     слота не равно числу занятий в неделю. `interval_weeks=1` обязателен:
     серия с интервалом в две недели не даёт `lessons_per_week` занятий
-    в неделю. Накопление между разными сохранениями не реализуется
-    (согласовано в плане реализации).
+    в неделю. Цель — группа: при переключении на индивидуальный урок
+    состав недельного черновика не очищается. Накопление между разными
+    сохранениями не реализуется (согласовано в плане реализации).
     """
+    if data.get("type") != "group" or not data.get("group_id"):
+        return False
     if not data.get("repeat") or (data.get("interval_weeks") or 1) != 1:
         return False
     slots = data.get("slots") or []
@@ -239,6 +251,10 @@ async def create_lesson_view(
             request,
             db,
             tutor,
+            # Ошибка/предупреждение перерисовывают ту же страницу, с которой
+            # пришла форма из черновика: draft_id сохранён, значения полей
+            # и предзаполнение не теряются (TOCRM-83).
+            full_page=draft is not None,
             data=data,
             errors=errors,
             unavailable_warning=warning_context(warning),

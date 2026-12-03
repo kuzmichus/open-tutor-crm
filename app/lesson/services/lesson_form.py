@@ -230,6 +230,10 @@ def parse_lesson_form(form, tutor) -> tuple[dict, list[str]]:
     data = {
         "student_id": text_value(form, "student_id") or None,
         "group_id": text_value(form, "group_id") or None,
+        # Необязательный контекст перехода из окна планирования (TOCRM-83):
+        # нужен только для очистки состава после полной серии. В запись
+        # урока и серии не попадает (writer его не читает).
+        "draft_id": text_value(form, "draft_id") or None,
         "type": text_value(form, "type"),
         "starts_at": to_utc(starts_at, tutor) if starts_at is not None else None,
         "duration_min": int_or_none(text_value(form, "duration_min")),
@@ -469,6 +473,10 @@ def lesson_form_context(
         "modal_target": modal_target,
         "errors": errors or [],
         "form": values,
+        # Контекст перехода из окна (TOCRM-83): скрытое поле страницы
+        # переносит id черновика в POST, чтобы очистка состава нашла
+        # черновик и при повторной отрисовке после ошибки.
+        "draft_id": (data or {}).get("draft_id") or "",
         "student_id": student_id or "",
         "student_name": student_name,
         "group_id": group_id or "",

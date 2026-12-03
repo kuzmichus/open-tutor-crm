@@ -3,12 +3,12 @@
    страницу (без htmx), здесь те же поля, что и в модалке, — общий
    фрагмент _fields.html, без overlay и role=dialog.
 
-   Форма обычная (method/action), без Alpine-обёртки модалки: панель
-   расписания на странице показывается по классу `is-open`, который
-   ставит форма-обёртка `lessonPageForm` (lessons.js, тот же паттерн,
-   что у модального `lessonForm`, но без dialog). #}
+   Форма обычная (method/action) с тем же Alpine-состоянием `lessonForm`,
+   что и модалка: панель расписания приходит предзаполненной из
+   `form_config` (`repeat`, `slots`, `intervalWeeks`). Скрытое поле
+   `draft_id` переносит контекст черновика в POST — по нему после
+   успешной полной серии очищается состав. #}
 {% extends "base.html" %}
-{% from "lesson/_target_select.html" import target_select %}
 
 {% block title %}Новый урок{% endblock %}
 
@@ -32,7 +32,15 @@
         <div class="main__container">
             {% include "_notice_banner.html" %}
 
-            <p class="back-link"><a href="/tutor/lessons">← К урокам</a></p>
+            <p class="back-link">
+                {% if draft_id %}
+                {# Отказ от диалога не удаляет созданную группу: возврат
+                   на карточку черновика, где она уже видна в группах. #}
+                <a href="/tutor/schedules/{{ draft_id }}">← К черновику</a>
+                {% else %}
+                <a href="/tutor/lessons">← К урокам</a>
+                {% endif %}
+            </p>
 
             <div class="page-header">
                 <h1>Новый урок</h1>
@@ -45,9 +53,15 @@
                   action="{{ action }}"
                   x-data="lessonForm()"
                   data-config='{{ form_config | tojson }}'>
+                {% if draft_id %}
+                <input type="hidden" name="draft_id" value="{{ draft_id }}">
+                {% endif %}
                 {% include "lesson/_fields.html" %}
                 <div class="lesson-page__actions">
-                    <a class="btn btn--ghost" href="/tutor/lessons">Отмена</a>
+                    <a class="btn btn--ghost"
+                       href="{% if draft_id %}/tutor/schedules/{{ draft_id }}{% else %}/tutor/lessons{% endif %}">
+                        Отмена
+                    </a>
                     <button class="btn btn--primary" type="submit">Сохранить</button>
                 </div>
             </form>

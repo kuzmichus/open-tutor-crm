@@ -3943,6 +3943,24 @@
     background: var(--card);
   }
 
+  /* Полноценная страница формы урока (TOCRM-83): та же разметка полей,
+     что в модалке, но в карточке страницы — футер кнопок отделён
+     границей, а форма не переносит содержимое в свои правила. */
+  .lesson-page__form {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 4);
+    min-width: 0;
+  }
+
+  .lesson-page__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: calc(var(--space) * 2);
+    padding-top: calc(var(--space) * 4);
+    border-top: 1px solid var(--border);
+  }
+
   /* Левая группа футера модалки урока (удаление урока/серии): прижата
      к левому краю, правые кнопки («Закрыть», сохранение) остаются справа. */
   .modal-actions__group {

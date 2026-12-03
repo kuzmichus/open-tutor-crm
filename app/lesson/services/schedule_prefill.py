@@ -25,6 +25,7 @@
 
 from datetime import datetime, time, timedelta
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -53,10 +54,18 @@ def _nearest_future_moment(now: datetime, weekday: int, start: time) -> datetime
     return candidate
 
 
-def _slot_times(draft: ScheduleDraft, start_min: int) -> tuple[time, time]:
-    """Локальные начало и конец слота из минут и длительности черновика."""
+def _slot_times(
+    draft: ScheduleDraft, start_min: int
+) -> tuple[time, time]:
+    """Локальные начало и конец слота из минут и длительности черновика.
+
+    Конец считается как начало + `duration_min` и при переходе через
+    полночь заворачивается по модулю суток: окно не должно сужать урок
+    (ТЗ: «если ширина окна меньше длительности — не блокировать»), а
+    `input[type=time]` не принимает значение «24:00».
+    """
     start = time(hour=start_min // 60, minute=start_min % 60)
-    end_minute = start_min + draft.duration_min
+    end_minute = (start_min + draft.duration_min) % (24 * 60)
     end = time(hour=end_minute // 60, minute=end_minute % 60)
     return start, end
 
@@ -82,10 +91,10 @@ def window_prefill(
 
     try:
         draft = get_owned_schedule_draft(db, draft_id, tutor.id)
-    except Exception:
-        # HTTPException 404 (чужой/несуществующий черновик): предзаполнение
-        # не применяется. LoginRequired сюда не доходит — сессия уже
-        # проверена require_tutor_id во вьюхе.
+    except HTTPException:
+        # Чужой/несуществующий черновик: предзаполнение не применяется.
+        # Прочие исключения (БД) не глушим — предзаполнение не должно
+        # маскировать реальную ошибку.
         return None
     if draft is None:
         return None
@@ -110,6 +119,7 @@ def window_prefill(
 
     return {
         "group_id": group.id,
+        "draft_id": draft.id,
         "student_id": None,
         "type": "group",
         "duration_min": draft.duration_min,
