@@ -19,6 +19,7 @@ from app.group.services.members import (
     addable_options_json as group_addable_options_json,
 )
 from app.group.services.members import addable_students, student_full_name
+from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 from app.scheduling.services.drafts import member_student_ids
 from app.student.models.student import Student
