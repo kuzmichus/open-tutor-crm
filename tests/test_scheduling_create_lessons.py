@@ -423,6 +423,90 @@ def test_duplicate_slots_do_not_clear_members(owner, client, student_factory):
     assert counts["intervals"] == 1
 
 
+def test_same_start_different_end_does_not_clear_members(
+    owner, client, student_factory
+):
+    """Слоты с одним началом, но разным концом — не два занятия в неделю.
+
+    `series_generator` игнорирует `end_time` и создаёт дубли уроков на
+    одно время, поэтому полнота считается по `(weekday, start_time)`.
+    """
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student], lessons_per_week=2)
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+        "location"
+    ]
+    form_page = client.get(location).text
+    starts_at = _starts_at_value(form_page)
+    group_id = _only_group_id()
+
+    response = client.post(
+        "/tutor/lessons",
+        data=_series_form(
+            group_id,
+            draft_id,
+            starts_at,
+            slots=[
+                {"weekday": weekday, "start_time": "18:00", "end_time": "19:00"},
+                {"weekday": weekday, "start_time": "18:00", "end_time": "20:00"},
+            ],
+        ),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    counts = _counts(draft_id)
+    assert counts["series"] == 1
+    assert counts["members"] == 1
+    assert counts["intervals"] == 1
+
+
+def test_changed_group_keeps_draft_members(owner, client, student_factory):
+    """Смена цели на другую свою группу — состав черновика не очищается.
+
+    Занятия созданы для учеников другой группы, поэтому переводить
+    учеников исходного черновика нельзя, хотя серия полная.
+    """
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+        "location"
+    ]
+    form_page = client.get(location).text
+    starts_at = _starts_at_value(form_page)
+
+    # Другая своя группа с другим учеником — цель формы меняем на неё.
+    other_student = student_factory(tutor_id=owner)
+    with SessionLocal() as db:
+        other_group = Group(tutor_id=owner, name="Другая группа")
+        db.add(other_group)
+        db.flush()
+        db.add(GroupMember(group_id=other_group.id, student_id=other_student))
+        db.commit()
+        other_group_id = other_group.id
+
+    response = client.post(
+        "/tutor/lessons",
+        data=_series_form(
+            other_group_id,
+            draft_id,
+            starts_at,
+            slots=[{"weekday": weekday, "start_time": "18:00", "end_time": "19:00"}],
+        ),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    counts = _counts(draft_id)
+    assert counts["series"] == 1
+    assert counts["members"] == 1
+    assert counts["intervals"] == 1
+
+
 def test_two_week_interval_keeps_members(owner, client, student_factory):
     """Интервал в две недели — не «занятий в неделю»: состав остаётся."""
     student = student_factory(tutor_id=owner)

@@ -42,12 +42,14 @@ POST принимает форму: одиночный урок либо, при
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.common.access import require_tutor_id
 from app.common.responses import is_htmx, saved_response
 from app.database import get_db
 from app.gcalendar.services.sync import sync_lessons
+from app.group.models.group_member import GroupMember
 from app.lesson.services.lesson_form import (
     lesson_form_context,
     parse_duration_min,
@@ -63,6 +65,7 @@ from app.lesson.services.unavailability_check import (
 )
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.services.access import get_owned_schedule_draft
+from app.scheduling.services.drafts import member_student_ids
 from app.scheduling.services.members import clear_members
 from app.templating import templates
 from app.tutor.models.tutor import Tutor
@@ -167,30 +170,54 @@ def _draft_for_cleanup(
 
 
 def _series_is_complete(data: dict, draft: ScheduleDraft) -> bool:
-    """Полная групповая серия: неделя и слотов не меньше требуемых.
+    """Полная групповая серия: неделя и разных начал не меньше требуемых.
 
-    Считаются **разные** нормализованные недельные слоты: дубли одного
-    слота не дают ложной полноты, а число материализованных дат одного
-    слота не равно числу занятий в неделю. `interval_weeks=1` обязателен:
-    серия с интервалом в две недели не даёт `lessons_per_week` занятий
-    в неделю. Цель — группа: при переключении на индивидуальный урок
-    состав недельного черновика не очищается. Накопление между разными
-    сохранениями не реализуется (согласовано в плане реализации).
+    Считаются **разные фактические начала** занятий — пара
+    `(weekday, start_time)`. `end_time` в слоте нужен только панели
+    расписания: `series_generator` его игнорирует и создаёт уроки по
+    началу, поэтому два слота «Пн 18:00–19:00» и «Пн 18:00–20:00» дают
+    дубли уроков на одно время, а не два занятия в неделю. По той же
+    причине дубли одного начала не дают ложной полноты.
+    `interval_weeks=1` обязателен: серия с интервалом в две недели не
+    даёт `lessons_per_week` занятий в неделю. Цель — группа: при
+    переключении на индивидуальный урок состав недельного черновика не
+    очищается. Накопление между разными сохранениями не реализуется
+    (согласовано в плане реализации).
     """
     if data.get("type") != "group" or not data.get("group_id"):
         return False
     if not data.get("repeat") or (data.get("interval_weeks") or 1) != 1:
         return False
     slots = data.get("slots") or []
-    unique = {
-        (
-            slot["weekday"],
-            slot["start_time"],
-            slot["end_time"],
-        )
-        for slot in slots
-    }
+    unique = {(slot["weekday"], slot["start_time"]) for slot in slots}
     return len(unique) >= draft.lessons_per_week
+
+
+def _group_contains_draft_students(
+    db: Session, data: dict, draft: ScheduleDraft
+) -> bool:
+    """Выбранная группа содержит весь состав черновика (TOCRM-83).
+
+    На полноценной странице пользователь может сменить созданную группу
+    на другую свою: тогда занятия созданы не для учеников черновика, и
+    удалять их из черновика нельзя. Очистка допускается только когда
+    цель действительно содержит всех переводимых учеников (совпадение
+    по включению: у группы могут быть и другие участники).
+    """
+    group_id = data.get("group_id")
+    if not group_id:
+        return False
+    expected = set(member_student_ids(db, draft.id))
+    if not expected:
+        return False
+    actual = set(
+        db.scalars(
+            select(GroupMember.student_id).where(
+                GroupMember.group_id == group_id
+            )
+        ).all()
+    )
+    return expected <= actual
 
 
 @router.post(LESSONS_URL, response_class=HTMLResponse)
@@ -232,7 +259,11 @@ async def create_lesson_view(
             # затирает обе операции, ранее созданная группа остаётся.
             lessons, errors = create_series(db, data, tutor, commit=draft is None)
             if not errors and draft is not None and _series_is_complete(data, draft):
-                clear_members(db, draft)
+                # Состав удаляется только если выбранная группа действительно
+                # содержит переводимых учеников: цель могли сменить на другую
+                # свою группу — тогда серия сохраняется без очистки.
+                if _group_contains_draft_students(db, data, draft):
+                    clear_members(db, draft)
                 db.commit()
             elif not errors:
                 # Серия валидна, но полнота не достигнута: подтверждаем
