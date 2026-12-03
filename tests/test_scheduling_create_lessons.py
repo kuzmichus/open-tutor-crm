@@ -7,6 +7,7 @@
 только после полной недельной серии и изоляция по репетитору.
 """
 
+import calendar
 import json
 import re
 from datetime import date, datetime, timedelta
@@ -21,6 +22,7 @@ from app.lesson.models.lesson_series import LessonSeries
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.models.schedule_draft_interval import ScheduleDraftInterval
 from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
+from app.tutor.services.settings import save_settings
 
 PASSWORD = "Секретный-Пароль-1"
 
@@ -810,3 +812,52 @@ def test_until_is_strict_future_quarter(owner, client, student_factory):
     assert until_value
     until_date = date.fromisoformat(until_value)
     assert until_date > date.today()
+
+
+def _invalid_month_day() -> str:
+    """«ММ-ДД», которого нет в календаре текущего года.
+
+    Форма календаря проверяет только формат, поэтому в настройках может
+    оказаться 29 февраля невисокосного года (или 30 февраля): сервис
+    обязан пропустить такую дату, а не падать.
+    """
+    today = date.today()
+    return "02-30" if calendar.isleap(today.year) else "02-29"
+
+
+def test_invalid_quarter_date_does_not_break_window_form(
+    owner, client, student_factory
+):
+    """Несуществующая дата четверти не роняет переход из окна (500 → форма).
+
+    Все четверти выставлены на несуществующий день: предзаполнение не
+    находит дату окончания, поле остаётся пустым, но страница открывается.
+    """
+    invalid = _invalid_month_day()
+    with SessionLocal() as db:
+        save_settings(
+            db,
+            owner,
+            {
+                "quarter1_end": invalid,
+                "quarter2_end": invalid,
+                "quarter3_end": invalid,
+                "quarter4_end": invalid,
+            },
+        )
+
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+        "location"
+    ]
+
+    response = client.get(location)
+
+    assert response.status_code == 200
+    assert "<h1>Новый урок</h1>" in response.text
+    until = re.search(r'id="lesson-until"[^>]*value="([^"]*)"', response.text)
+    assert until is not None
+    assert until.group(1) == ""

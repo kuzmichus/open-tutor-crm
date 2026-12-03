@@ -93,7 +93,14 @@ def nearest_strict_future_quarter(db: Session, tutor) -> str | None:
             month, day = (int(part) for part in raw.split("-"))
         except (TypeError, ValueError):
             continue
-        candidate = date(today.year, month, day)
+        # Дата может не существовать в текущем году: 29 февраля в
+        # невисокосный год или 31 апреля (форма проверяет только формат
+        # «ММ-ДД», а не календарь). Такую настройку безопасно пропускаем,
+        # иначе переход из окна падал бы с 500 вместо открытия формы.
+        try:
+            candidate = date(today.year, month, day)
+        except ValueError:
+            continue
         if candidate <= today:
             try:
                 candidate = date(today.year + 1, month, day)
