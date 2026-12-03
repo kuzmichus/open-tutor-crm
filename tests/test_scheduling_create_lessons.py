@@ -9,7 +9,7 @@
 
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -505,6 +505,74 @@ def test_changed_group_keeps_draft_members(owner, client, student_factory):
     assert counts["series"] == 1
     assert counts["members"] == 1
     assert counts["intervals"] == 1
+
+
+def test_short_series_does_not_clear_members(owner, client, student_factory):
+    """Слот после даты окончания не даёт занятия — состав остаётся.
+
+    Серия объявлена на два разных дня, но `until_date` — день начала:
+    урок создаётся только по понедельнику, среда после окончания.
+    Полнота требует фактического занятия по каждому началу.
+    """
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student], lessons_per_week=2)
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+        "location"
+    ]
+    form_page = client.get(location).text
+    group_id = _only_group_id()
+
+    # Ближайший строго будущий понедельник — единственный день серии.
+    today = date.today()
+    monday = today + timedelta(days=(7 - today.weekday()) % 7 or 7)
+    starts_at = f"{monday.isoformat()}T18:00"
+
+    response = client.post(
+        "/tutor/lessons",
+        data=_series_form(
+            group_id,
+            draft_id,
+            starts_at,
+            slots=[
+                {"weekday": 0, "start_time": "18:00", "end_time": "19:00"},
+                {"weekday": 2, "start_time": "18:00", "end_time": "19:00"},
+            ],
+            until_date=monday.isoformat(),
+        ),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    counts = _counts(draft_id)
+    assert counts["series"] == 1
+    assert counts["lessons"] == 1
+    assert counts["members"] == 1
+    assert counts["intervals"] == 1
+
+
+def test_long_draft_name_truncates_group_name(owner, client, student_factory):
+    """Длинное название черновика не блокирует создание группы.
+
+    Название черновика — до 100 символов, префикс «Группа » добавляет 7;
+    автоимя усекается до предела группы с сохранением префикса.
+    """
+    student = student_factory(tutor_id=owner)
+    draft_name = "Я" * 100
+    draft_id = _draft(owner, [student], name=draft_name)
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+    weekday, start_min = _window_from_page(page)
+
+    response = _create_lessons(client, draft_id, weekday, start_min)
+
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/tutor/lessons/new?")
+    with SessionLocal() as db:
+        group = db.query(Group).one()
+        assert group.name.startswith("Группа ")
+        assert len(group.name) == 100
+        assert group.name == ("Группа " + draft_name)[:100]
 
 
 def test_two_week_interval_keeps_members(owner, client, student_factory):

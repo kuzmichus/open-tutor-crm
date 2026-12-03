@@ -15,9 +15,10 @@ from collections.abc import Mapping
 from datetime import date
 
 from app.common.services.forms import text_value
+from app.group.models.group import NAME_MAX_LENGTH
 from app.group.services.members import MAX_MEMBERS
 
-_NAME_MAX = 100
+_NAME_MAX = NAME_MAX_LENGTH
 # Длина постоянной ссылки на встречу (модель: String(500)).
 _MEETING_URL_MAX = 500
 

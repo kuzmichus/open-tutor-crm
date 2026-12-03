@@ -14,13 +14,25 @@ id репетитора, на выход — группа или список о
 
 from sqlalchemy.orm import Session
 
-from app.group.models.group import Group
+from app.group.models.group import Group, NAME_MAX_LENGTH
 from app.group.services.group_writer import create_group
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.services.drafts import member_student_ids
 
 # Префикс автоимени: «Группа <название черновика>».
 GROUP_NAME_PREFIX = "Группа "
+
+
+def draft_group_name(draft: ScheduleDraft) -> str:
+    """Автоимя группы из названия черновика в пределах `NAME_MAX_LENGTH`.
+
+    Название черновика само может быть до 100 символов, а префикс
+    добавляет ещё 7 — без усечения штатная валидация группы отклоняла бы
+    создание для любого черновика длиннее 93 символов (TOCRM-83).
+    Усекаем название, сохраняя обязательный префикс.
+    """
+    name = f"{GROUP_NAME_PREFIX}{draft.name}"
+    return name[:NAME_MAX_LENGTH]
 
 
 def draft_group_data(db: Session, draft: ScheduleDraft) -> dict:
@@ -33,7 +45,7 @@ def draft_group_data(db: Session, draft: ScheduleDraft) -> dict:
     `prices` пусты — даты вступления и индивидуальные цены дефолтные.
     """
     return {
-        "name": f"{GROUP_NAME_PREFIX}{draft.name}",
+        "name": draft_group_name(draft),
         "description": None,
         "price": None,
         "meeting_url": None,

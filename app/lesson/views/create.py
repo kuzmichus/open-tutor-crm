@@ -47,6 +47,7 @@ from sqlalchemy.orm import Session
 
 from app.common.access import require_tutor_id
 from app.common.responses import is_htmx, saved_response
+from app.common.services.tutor_time import to_local
 from app.database import get_db
 from app.gcalendar.services.sync import sync_lessons
 from app.group.models.group_member import GroupMember
@@ -169,15 +170,23 @@ def _draft_for_cleanup(
         return None
 
 
-def _series_is_complete(data: dict, draft: ScheduleDraft) -> bool:
-    """Полная групповая серия: неделя и разных начал не меньше требуемых.
+def _series_is_complete(
+    data: dict, draft: ScheduleDraft, lessons: list, tutor
+) -> bool:
+    """Полная групповая серия: неделя и каждое начало дало занятие.
 
     Считаются **разные фактические начала** занятий — пара
     `(weekday, start_time)`. `end_time` в слоте нужен только панели
     расписания: `series_generator` его игнорирует и создаёт уроки по
     началу, поэтому два слота «Пн 18:00–19:00» и «Пн 18:00–20:00» дают
-    дубли уроков на одно время, а не два занятия в неделю. По той же
-    причине дубли одного начала не дают ложной полноты.
+    дубли уроков на одно время, а не два занятия в неделю.
+
+    Объявленного слота недостаточно: короткий `until_date` может дать
+    уроки не по всем дням (слот после даты окончания вообще не даёт
+    занятий). Поэтому полнота требует, чтобы **каждое** необходимое
+    начало действительно присутствовало среди созданных уроков — иначе
+    учеников нельзя переводить из черновика: для них занятия не созданы.
+
     `interval_weeks=1` обязателен: серия с интервалом в две недели не
     даёт `lessons_per_week` занятий в неделю. Цель — группа: при
     переключении на индивидуальный урок состав недельного черновика не
@@ -189,8 +198,14 @@ def _series_is_complete(data: dict, draft: ScheduleDraft) -> bool:
     if not data.get("repeat") or (data.get("interval_weeks") or 1) != 1:
         return False
     slots = data.get("slots") or []
-    unique = {(slot["weekday"], slot["start_time"]) for slot in slots}
-    return len(unique) >= draft.lessons_per_week
+    required = {(slot["weekday"], slot["start_time"]) for slot in slots}
+    if len(required) < draft.lessons_per_week:
+        return False
+    created = set()
+    for lesson in lessons:
+        local = to_local(lesson.starts_at, tutor)
+        created.add((local.weekday(), local.strftime("%H:%M")))
+    return required <= created
 
 
 def _group_contains_draft_students(
@@ -258,7 +273,9 @@ async def create_lesson_view(
             # удалением участников одной транзакцией; при ошибке откат
             # затирает обе операции, ранее созданная группа остаётся.
             lessons, errors = create_series(db, data, tutor, commit=draft is None)
-            if not errors and draft is not None and _series_is_complete(data, draft):
+            if not errors and draft is not None and _series_is_complete(
+                data, draft, lessons, tutor
+            ):
                 # Состав удаляется только если выбранная группа действительно
                 # содержит переводимых учеников: цель могли сменить на другую
                 # свою группу — тогда серия сохраняется без очистки.

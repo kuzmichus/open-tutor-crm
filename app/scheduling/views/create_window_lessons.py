@@ -16,6 +16,8 @@ weekday/start_min — мусор от устаревшей страницы, а 
 ошибку. Ответ — 303 обратно на страницу черновика.
 """
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -88,12 +90,15 @@ async def create_window_lessons(
             f"/tutor/schedules/{draft.id}", status_code=303
         )
 
-    group, _errors = create_group_from_draft(db, draft, tutor_id)
+    group, errors = create_group_from_draft(db, draft, tutor_id)
     if group is None:
         # Штатная валидация группы не прошла: группа не создана частично,
-        # состав черновика не тронут — назад на карточку черновика.
+        # состав черновика не тронут. Ошибку не скрываем — возвращаемся на
+        # карточку черновика с сообщением, иначе кнопка «молча не работает».
+        message = " ".join(errors) or "Не удалось создать группу из черновика."
         return RedirectResponse(
-            f"/tutor/schedules/{draft.id}", status_code=303
+            f"/tutor/schedules/{draft.id}?create_error={quote(message)}",
+            status_code=303,
         )
 
     return RedirectResponse(
