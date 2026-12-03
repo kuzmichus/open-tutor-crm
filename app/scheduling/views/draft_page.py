@@ -29,10 +29,16 @@ def draft_page(
     request: Request,
     draft_id: str,
     run: str = "",
+    create_error: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
-    """Карточка черновика; чужая отвечает как отсутствующая (404)."""
+    """Карточка черновика; чужая отвечает как отсутствующая (404).
+
+    `?create_error=` приходит с POST «Создать занятия» (TOCRM-83), когда
+    штатная валидация группы не пропустила автоимя: ошибку показываем на
+    карточке, а не теряем при молчаливом редиректе.
+    """
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
     # Оба контекста несут ключ `draft`, поэтому объединяем словари, а не
     # передаём их аргументами: дубль ключа — это ошибка вызова.
@@ -40,6 +46,8 @@ def draft_page(
         **draft_page_context(db, tutor_id, draft),
         **windows_context(db, draft, run=run == "1"),
     }
+    if create_error:
+        context["create_error"] = create_error
     return templates.TemplateResponse(
         request,
         "scheduling/draft.html",

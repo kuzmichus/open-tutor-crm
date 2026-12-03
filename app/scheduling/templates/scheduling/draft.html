@@ -21,6 +21,12 @@
         <div class="main__container">
             {% include "_notice_banner.html" %}
 
+            {% if create_error %}
+            {# Ошибка создания группы из окна (TOCRM-83): автоимя не прошло
+               штатную валидацию — пользователь видит причину, состав цел. #}
+            <div class="error" role="alert">{{ create_error }}</div>
+            {% endif %}
+
             <p class="schedule-back">
                 <a href="/tutor/schedules">← К расписанию</a>
             </p>

@@ -8,6 +8,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
 
+# Длина названия группы — предел и модели (`String(100)`), и формы.
+# Публичная константа: автоимя из черновика обязано уложиться в тот же
+# предел (TOCRM-83), иначе валидация молча отклоняла бы создание группы.
+NAME_MAX_LENGTH = 100
+
 
 class Group(Base):
     """Учебная группа репетитора: несколько учеников на один урок.
@@ -30,7 +35,7 @@ class Group(Base):
         nullable=False,
         index=True,
     )
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(NAME_MAX_LENGTH), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Цена за урок с человека, рубли. NULL — цена не задана, в карточке
     # блок цены не показывается.

@@ -17,7 +17,9 @@
 - `GET .../members/{member_id}/intervals` — партиал интервалов участника;
 - `POST .../members/{member_id}/intervals` — добавление интервала участнику;
 - `POST .../members/{member_id}/intervals/{interval_id}/delete`;
-- `GET /tutor/schedules/{draft_id}/windows` — партиал предложенных окон.
+- `GET /tutor/schedules/{draft_id}/windows` — партиал предложенных окон;
+- `POST /tutor/schedules/{draft_id}/create-lessons` — создание группы
+  из состава черновика по выбранному окну (TOCRM-83).
 
 Статические пути (`/list`, `/new`) подключаются до `/{draft_id}`, иначе
 параметрический маршрут перехватил бы их (правило AGENTS.md).
@@ -27,6 +29,7 @@ from fastapi import APIRouter
 
 from app.scheduling.views import (
     create_draft,
+    create_window_lessons,
     delete_draft,
     draft_header,
     draft_page,
@@ -63,3 +66,4 @@ router.include_router(interval_panel.router)
 router.include_router(interval_create.router)
 router.include_router(interval_delete.router)
 router.include_router(windows_partial.router)
+router.include_router(create_window_lessons.router)

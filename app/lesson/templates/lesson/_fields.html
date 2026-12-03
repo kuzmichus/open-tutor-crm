@@ -1,0 +1,316 @@
+{# Общие поля формы урока: один фрагмент для модалки (_form.html) и
+   полной страницы (form_page.html, TOCRM-83). Сюда входит всё содержимое
+   <form>: скрытое подтверждение из календаря, панель вкладки «Урок»
+   (поля урока, панель расписания серии, присутствие) и блоки
+   редактирования (статус, «Для семьи», серия) — в создании они не
+   рендерятся ({% if lesson %}).
+
+   Обёртку <form> задаёт вызывающий шаблон: модалка — hx-post в
+   `#modal`, страница — обычный method/action. Макрос выбора цели
+   импортируется здесь: вызовы живут в этом фрагменте.
+
+   Контекст: как у lesson_form_context — form, action-независимые поля,
+   show_repeat, until_presets, weekdays, type_labels, durations,
+   price_locked, attendance_participants, absence_reasons,
+   absence_reason_labels, lesson, series_id, statuses, status_labels,
+   rating_stars, form_config, unavailable_warning, ack_unavailable. #}
+{% from "lesson/_target_select.html" import target_select %}
+{# Подтверждение из календаря (`?ack_unavailable=1` вместе с
+   `starts_at`): форма несёт его скрытым полем, иначе сервер показал бы
+   баннер и пользователь подтверждал бы дважды — сначала confirm(),
+   затем баннер (design.md D5, п. 4). Когда баннер показан, поле лежит
+   в нём самом. #}
+{% if ack_unavailable and not unavailable_warning %}
+<input type="hidden" name="ack_unavailable" value="1">
+{% endif %}
+<div class="tab-panel"
+     id="lesson-panel-lesson"
+     role="tabpanel" aria-labelledby="lesson-tab-lesson"
+     x-show="activeTab === 'lesson'" x-cloak>
+    {# Баннер недоступности — отдельно от блока ошибок
+       (design.md D5, п. 3): предупреждение означает
+       «сохранится, если подтвердите», а ошибки — «не
+       сохранено». Скрытое поле переносит подтверждение в
+       повторную отправку: один жест — одно подтверждение. #}
+    {% if unavailable_warning %}
+    <div class="form-banner form-banner--warning" role="alert">
+        <p class="form-banner__text">{{ unavailable_warning.message }}</p>
+        <input type="hidden" name="ack_unavailable" value="1">
+    </div>
+    {% endif %}
+    <fieldset class="form-section">
+        <legend class="form-section__title">Урок</legend>
+
+        {# Цель урока: единый селект — поле меняется по типу. #}
+        {{ target_select("student", student_id, student_name) }}
+        {{ target_select("group", group_id, group_name) }}
+
+        <div class="field field--full">
+            <label class="label" for="lesson-note">Заметка к занятию</label>
+            <textarea class="input" id="lesson-note" name="note"
+                      rows="4">{{ form.note or "" }}</textarea>
+        </div>
+
+        <div class="field field--full">
+            <label class="label" for="lesson-meeting-url">Ссылка на встречу</label>
+            <input class="input" id="lesson-meeting-url" type="url"
+                   name="meeting_url"
+                   value="{{ form.meeting_url or '' }}"
+                   placeholder="https://...">
+        </div>
+
+        <div class="field">
+            <label class="label" for="lesson-starts-at">Начало *</label>
+            <input class="input" id="lesson-starts-at" type="datetime-local"
+                   name="starts_at" value="{{ form.starts_at_value }}" required
+                   @input="onStartInput($event.target.value)"
+                   @focus="onStartFocus()"
+                   @blur="onStartBlur()">
+            {# Подсказка обновляется при изменении «Начала»
+               или «Длительности» (см. lessonForm в lessons.js). #}
+            <p class="form-hint" x-cloak
+               x-show="endTimeLabel()"
+               x-text="'Урок закончится в ' + endTimeLabel()"></p>
+        </div>
+
+        <div class="field">
+            <label class="label" for="lesson-duration">Длительность</label>
+            <select class="input" id="lesson-duration" name="duration_min"
+                    @change="onDurationChange($event.target.value)">
+                {% for minutes in durations %}
+                <option value="{{ minutes }}"
+                        {% if form.duration_min == minutes %}selected{% endif %}>
+                    {{ minutes }} мин
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        {% if show_repeat %}
+        <div class="field">
+            <label class="checkbox">
+                {# Повтор включается только с заполненным «Началом»: из
+                   него предзаполняются слоты (если панель не заполнена
+                   сервером — TOCRM-83, см. lessonForm в lessons.js). #}
+                <input type="checkbox" name="repeat"
+                       x-model="repeat"
+                       :disabled="!startsAt"
+                       @change="onRepeatChange()">
+                <span>Повторять урок</span>
+            </label>
+            <p class="form-hint" x-show="!startsAt" x-cloak>
+                Сначала укажите начало урока.
+            </p>
+        </div>
+
+        {# Панель настройки расписания серии (спека «Панель
+           настройки расписания серии»): слоты с «Добавить
+           время» (предзаполнение из «Начало» и «Длительности»),
+           интервал недель и дата окончания. Слоты уходят одним
+           скрытым полем JSON (решение D1). #}
+        <div class="schedule-panel" x-show="repeat" x-cloak>
+            <p class="schedule-panel__title">Расписание повтора</p>
+
+            <template x-for="(slot, index) in slots" :key="index">
+                <div class="schedule-slot">
+                    <select class="input schedule-slot__weekday"
+                            x-model.number="slot.weekday"
+                            :aria-label="'День недели слота ' + (index + 1)">
+                        {% for label in weekdays %}
+                        <option value="{{ loop.index0 }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    <input class="input schedule-slot__time" type="time"
+                           x-model="slot.start"
+                           :aria-label="'Начало слота ' + (index + 1)">
+                    <span class="schedule-slot__dash" aria-hidden="true">–</span>
+                    <input class="input schedule-slot__time" type="time"
+                           x-model="slot.end"
+                           :aria-label="'Окончание слота ' + (index + 1)">
+                    <button class="btn btn--ghost btn--icon" type="button"
+                            @click="removeSlot(index)"
+                            :aria-label="'Убрать время слота ' + (index + 1)">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+            </template>
+
+            <button class="btn btn--outline btn--sm" type="button"
+                    :disabled="!startsAt"
+                    @click="addSlot()">
+                <i data-lucide="plus"></i>
+                Добавить время
+            </button>
+
+            <input type="hidden" name="slots" :value="slotsValue()">
+
+            <div class="schedule-panel__row">
+                <div class="field">
+                    <label class="label" for="lesson-interval">Интервал (нед.)</label>
+                    <input class="input schedule-panel__interval"
+                           id="lesson-interval" type="number"
+                           name="interval_weeks" min="1" step="1"
+                           value="{{ form_config.intervalWeeks or 1 }}">
+                </div>
+                <div class="field">
+                    <label class="label" for="lesson-until">Дата окончания</label>
+                    <input class="input schedule-panel__until"
+                           id="lesson-until" type="date"
+                           name="until_date" value="{{ form.until_date }}">
+                </div>
+            </div>
+
+            {# Быстрый выбор «До даты»: пресеты из настроек
+               календаря репетитора (окончания четвертей,
+               ближайшая будущая дата). Клик подставляет
+               дату в поле — её можно поправить вручную. #}
+            {% if until_presets %}
+            <div class="until-presets" role="group"
+                 aria-label="Быстрый выбор даты окончания">
+                {% for preset in until_presets %}
+                <button class="until-presets__chip" type="button"
+                        title="{{ preset.title }}"
+                        @click="setUntil('{{ preset.value }}')">
+                    {{ preset.label }}
+                </button>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        <div class="field">
+            <label class="label" for="lesson-type">Тип урока</label>
+            <select class="input" id="lesson-type" name="type" x-model="type">
+                {% for value, label in type_labels.items() %}
+                <option value="{{ value }}"
+                        {% if form.type == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="field" x-show="type !== 'group'" x-cloak>
+            <label class="label" for="lesson-price">Оплата ученика</label>
+            <input class="input" id="lesson-price" type="number" name="price"
+                   min="0" step="1"
+                   :disabled="type === 'group'"
+                   {% if price_locked %}readonly{% endif %}
+                   value="{{ form.price }}"
+                   placeholder="1200">
+            {% if price_locked %}
+            {# Проведённый урок уже в истории счёта: поле только
+               для чтения, сервер цену из формы игнорирует
+               (спека «Цена проведённого урока только для
+               чтения») — списание не переписывается. #}
+            <p class="form-hint">Урок проведён: оплата не изменяется.</p>
+            {% endif %}
+        </div>
+    </fieldset>
+
+    {# Блок «Присутствие» (спека lesson-attendance): только у
+       существующего группового урока (сервер не рендерит его
+       в создании и у негрупповых типов), Alpine прячет его
+       при смене типа на негрупповой. Отметки уходят одним
+       скрытым полем JSON — паттерн слотов (design D6). #}
+    {% if attendance_participants %}
+    <fieldset class="form-section attendance" x-show="type === 'group'" x-cloak>
+        <legend class="form-section__title">Присутствие</legend>
+        <div class="attendance__bar">
+            <span class="attendance__counter" x-text="cameLabel()"></span>
+            <div class="attendance__quick" role="group" aria-label="Быстрая отметка">
+                <button class="attendance__chip" type="button" @click="allCame()">Все пришли</button>
+                <button class="attendance__chip" type="button" @click="noneCame()">Никто не пришёл</button>
+            </div>
+        </div>
+        <div class="attendance__list">
+            <template x-for="member in attendance" :key="member.student_id">
+                <div class="attendance__row">
+                    <label class="checkbox attendance__present">
+                        <input type="checkbox" x-model="member.present"
+                               @change="onPresentChange(member)">
+                        <span x-text="member.name"></span>
+                    </label>
+                    {# Причина — только у отсутствовавшего: выбор
+                       сбрасывается чекбоксом (lessons.js). #}
+                    <select class="input attendance__reason"
+                            x-show="!member.present" x-cloak
+                            x-model="member.reason"
+                            :aria-label="'Причина неявки: ' + member.name">
+                        {% for value in absence_reasons %}
+                        <option value="{{ value }}">{{ absence_reason_labels[value] }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </template>
+        </div>
+        <p class="form-hint">
+            У отсутствовавших списание за урок снимается, а деньги
+            возвращаются на баланс автоматически.
+        </p>
+        <input type="hidden" name="attendance" :value="attendanceValue()">
+    </fieldset>
+    {% endif %}
+
+    {% if lesson %}
+    <fieldset class="form-section">
+        <legend class="form-section__title">Проведение</legend>
+        <div class="field">
+            <label class="label" for="lesson-status">Статус</label>
+            <select class="input" id="lesson-status" name="status">
+                {% for value in statuses %}
+                <option value="{{ value }}"
+                        {% if form.status == value %}selected{% endif %}>
+                    {{ status_labels[value] }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+    </fieldset>
+
+    <fieldset class="form-section">
+        <legend class="form-section__title">Для семьи</legend>
+        <div class="field">
+            <span class="label" id="lesson-rating-label">Оценка</span>
+            <div class="rating-stars" role="radiogroup"
+                 aria-labelledby="lesson-rating-label">
+                {% for star in rating_stars %}
+                <label class="rating-star">
+                    <input class="sr-only" type="radio" name="rating"
+                           value="{{ star }}"
+                           {% if form.rating == star %}checked{% endif %}>
+                    <span class="rating-star__view" aria-hidden="true">★</span>
+                    <span class="sr-only">{{ star }}</span>
+                </label>
+                {% endfor %}
+                <label class="rating-star">
+                    <input class="sr-only" type="radio" name="rating" value=""
+                           {% if not form.rating %}checked{% endif %}>
+                    <span class="rating-star__view rating-star__view--clear"
+                          aria-hidden="true">—</span>
+                    <span class="sr-only">Без оценки</span>
+                </label>
+            </div>
+        </div>
+        <div class="field">
+            <label class="label" for="lesson-family-comment">Комментарий для семьи</label>
+            <textarea class="input" id="lesson-family-comment"
+                      name="family_comment"
+                      rows="2">{{ form.family_comment or "" }}</textarea>
+        </div>
+    </fieldset>
+
+    {% if series_id %}
+    <div class="field">
+        <label class="checkbox">
+            <input type="checkbox" name="series_all" value="1">
+            <span>Применить ко всей серии</span>
+        </label>
+        <p class="form-hint">
+            Тип, цель, длительность, ссылка и оплата изменятся у всех
+            уроков серии, включая прошедшие. Статус, оценка, комментарий
+            и заметка — только у этого урока.
+        </p>
+    </div>
+    {% endif %}
+    {% endif %}
+</div>

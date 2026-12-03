@@ -7,7 +7,9 @@
    - "result"                       — слоты, горизонт, строка неполноты.
 
    Один шаблон на два пути: партиал `/windows` и полная страница с
-   `?run=1`. Действий у слота нет — создание серии будет в TOCRM-83. #}
+   `?run=1`. Кнопка «Создать занятия» (TOCRM-83) — обычная POST-форма на
+   каждой карточке окна: создаёт группу из состава черновика и ведёт
+   на форму урока; видна только при непустом составе (`windows_can_create`). #}
 <section class="schedule-plan" aria-labelledby="draft-windows-title">
     <div class="schedule-plan__head">
         <h2 class="schedule-plan__title" id="draft-windows-title">
@@ -37,7 +39,24 @@
     <ul class="schedule-plan__slots">
         {% for window in windows_slots %}
         <li class="schedule-plan__slot">
-            {{ schedule_window_label(window) }}
+            <span class="schedule-plan__slot-label">
+                {{ schedule_window_label(window) }}
+            </span>
+            {% if windows_can_create %}
+            {# Обычная POST-форма: создание группы — мутация, hx-get для
+               неё не используется. Чужой/несуществующий черновик в query
+               не попадает — id из контекста проверенного черновика. #}
+            <form class="schedule-plan__slot-form"
+                  method="post"
+                  action="/tutor/schedules/{{ draft.id }}/create-lessons">
+                <input type="hidden" name="weekday" value="{{ window.weekday }}">
+                <input type="hidden" name="start_min" value="{{ window.start_min }}">
+                <button class="btn btn--outline btn--sm" type="submit">
+                    <i data-lucide="calendar-plus"></i>
+                    Создать занятия
+                </button>
+            </form>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>

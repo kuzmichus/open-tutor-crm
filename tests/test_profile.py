@@ -895,6 +895,57 @@ def test_calendar_workday_defaults_shown_on_tab(client):
     assert '<option value="23:00" selected>23:00</option>' in html
 
 
+def test_calendar_form_empty_quarters_are_none():
+    """Пустая четверть — не ошибка, а очистка значения (None)."""
+    values, errors = _calendar_values(
+        quarter1_end="",
+        quarter2_end="",
+        quarter3_end="",
+        quarter4_end="",
+    )
+    assert errors == []
+    assert values["quarter1_end"] is None
+    assert values["quarter2_end"] is None
+    assert values["quarter3_end"] is None
+    assert values["quarter4_end"] is None
+
+
+def test_calendar_empty_quarters_can_be_saved(client):
+    """Все четверти очищаются штатной формой профиля (предусловие TOCRM-C-639)."""
+    _login(client)
+    response = client.post(
+        "/tutor/profile/calendar",
+        data=_calendar_payload(
+            quarter1_end="",
+            quarter2_end="",
+            quarter3_end="",
+            quarter4_end="",
+        ),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    tutor = _tutor_by_email("profile-user@example.com")
+    with SessionLocal() as db:
+        settings = db.get(TutorSettings, tutor.id)
+    assert (
+        settings.quarter1_end,
+        settings.quarter2_end,
+        settings.quarter3_end,
+        settings.quarter4_end,
+    ) == (None, None, None, None)
+
+    # В форме профиля пустые четверти показаны пустыми полями, без «None».
+    html = _calendar_page(client)
+    for name in (
+        "quarter1_end",
+        "quarter2_end",
+        "quarter3_end",
+        "quarter4_end",
+    ):
+        assert _field_value(html, name) == ""
+
+
 def test_calendar_bad_quarter_shows_error(client):
     _login(client)
     response = client.post(

@@ -270,6 +270,30 @@
           var duration = parseInt(durationEl.value, 10);
           if (!isNaN(duration)) this.durationMin = duration;
         }
+        /* Предзаполнение панели расписания из окна планирования
+           (TOCRM-83): repeat, слоты и интервал приходят конфигом
+           сервера. Без prefill панель остаётся пустой до включения
+           «Повторять урок» — прежнее поведение не меняется. */
+        if (config.repeat) {
+          this.repeat = true;
+          if (Array.isArray(config.slots) && config.slots.length) {
+            this.slots = config.slots.map(function (slot) {
+              return {
+                weekday: slot.weekday,
+                start: slot.start_time,
+                end: slot.end_time,
+              };
+            });
+          }
+          var intervalEl = document.getElementById("lesson-interval");
+          if (
+            config.intervalWeeks &&
+            intervalEl &&
+            !intervalEl.value
+          ) {
+            intervalEl.value = config.intervalWeeks;
+          }
+        }
       },
 
       close: function () {

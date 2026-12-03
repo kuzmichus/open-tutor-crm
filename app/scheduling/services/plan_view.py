@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.common.services.plural import plural
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.services import availability
-from app.scheduling.services.drafts import list_intervals_by_member
+from app.scheduling.services.drafts import list_intervals_by_member, member_student_ids
 
 # Подпись горизонта: она объясняет, какие недели проверены.
 HORIZON_LABEL = "4 недели со следующего понедельника"
@@ -62,18 +62,24 @@ def windows_context(
 
     slots = availability.plan_windows(db, draft)
 
+    # Кнопка «Создать занятия» видна только при непустом составе: группа
+    # без участников из окна не создаётся (TOCRM-83).
+    has_members = bool(member_student_ids(db, draft.id))
+
     if not slots:
         if not any(list_intervals_by_member(db, draft.id).values()):
             return {
                 "draft": draft,
                 "windows_state": STATE_NO_INTERVALS,
                 "windows_empty": NO_INTERVALS,
+                "windows_can_create": False,
             }
         return {
             "draft": draft,
             "windows_state": STATE_EMPTY,
             "windows_empty": NO_WINDOWS,
             "windows_horizon": HORIZON_LABEL,
+            "windows_can_create": False,
         }
 
     shortfall = None
@@ -86,4 +92,5 @@ def windows_context(
         "windows_slots": slots,
         "windows_horizon": HORIZON_LABEL,
         "windows_shortfall": shortfall,
+        "windows_can_create": has_members,
     }
