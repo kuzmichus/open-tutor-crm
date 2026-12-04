@@ -32,6 +32,7 @@ PAGES = [
     "/tutor/groups/new",
     "/tutor/lessons",
     "/tutor/lessons/list",
+    "/tutor/schedules",
     "/tutor/calendar",
     "/tutor/unavailability",
     "/tutor/finance",
