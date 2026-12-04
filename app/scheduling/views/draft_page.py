@@ -30,6 +30,8 @@ def draft_page(
     draft_id: str,
     run: str = "",
     create_error: str = "",
+    split_error: str = "",
+    done: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
@@ -37,14 +39,22 @@ def draft_page(
 
     `?create_error=` приходит с POST «Создать занятия» (TOCRM-83), когда
     штатная валидация группы не пропустила автоимя: ошибку показываем на
-    карточке, а не теряем при молчаливом редиректе.
+    карточке, а не теряем при молчаливом редиректе. `?split_error=` —
+    фиксированное сообщение о расхождении слотов (TOCRM-84); `?done=1` —
+    состав опустел после последней серии.
     """
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
     # Оба контекста несут ключ `draft`, поэтому объединяем словари, а не
     # передаём их аргументами: дубль ключа — это ошибка вызова.
     context = {
         **draft_page_context(db, tutor_id, draft),
-        **windows_context(db, draft, run=run == "1"),
+        **windows_context(
+            db,
+            draft,
+            run=run == "1",
+            split_error=split_error,
+            done=done == "1",
+        ),
     }
     if create_error:
         context["create_error"] = create_error
