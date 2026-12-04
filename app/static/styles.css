@@ -3647,6 +3647,33 @@
     color: var(--muted-foreground);
   }
 
+  /* Пустой черновик: предложение удалить его одной кнопкой (TOCRM-85).
+     Блок живёт на месте пустого состояния панели «Ученики». */
+  .schedule-empty-draft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--space) * 2);
+    padding: calc(var(--space) * 3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+  }
+
+  .schedule-empty-draft__text {
+    flex: 1 1 220px;
+    min-width: 0;
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .schedule-empty-draft__action {
+    flex: none;
+    margin: 0;
+  }
+
   /* Секция «Предложенные окна»: на всю ширину под панелями черновика.
      Отдельный префикс `schedule-plan`, чтобы не путать с `.schedule-panel`
      и `.schedule-slot` формы урока. */

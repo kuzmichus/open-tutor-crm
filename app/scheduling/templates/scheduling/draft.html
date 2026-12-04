@@ -27,6 +27,13 @@
             <div class="error" role="alert">{{ create_error }}</div>
             {% endif %}
 
+            {% if stale_delete_message %}
+            {# Отмена удаления по устаревшей вкладке (TOCRM-85): черновик и
+               состав целы. Флаг в адресе повторяет сообщение при обновлении
+               страницы. #}
+            <div class="error" role="alert">{{ stale_delete_message }}</div>
+            {% endif %}
+
             <p class="schedule-back">
                 <a href="/tutor/schedules">← К расписанию</a>
             </p>

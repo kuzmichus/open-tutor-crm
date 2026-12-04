@@ -9,10 +9,13 @@
 черновик хранит своё значение и от изменений профиля не зависит.
 """
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.scheduling.models.schedule_draft import ScheduleDraft
+from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
 from app.scheduling.services.draft_form import validate_draft_data
+from app.scheduling.services.presentation import STALE_DELETE_MESSAGE
 from app.tutor.services.settings import default_lesson_duration
 
 
@@ -54,10 +57,29 @@ def update_draft(db: Session, draft: ScheduleDraft, data: dict) -> list[str]:
     return []
 
 
-def delete_draft(db: Session, draft: ScheduleDraft) -> None:
-    """Удаляет черновик: состав и интервалы уходят каскадом."""
+def delete_draft(
+    db: Session, draft: ScheduleDraft, *, require_empty: bool = False
+) -> list[str]:
+    """Удаляет черновик: состав и интервалы уходят каскадом.
+
+    `require_empty=True` — удаление только если в составе нет ни одного
+    участника. Проверка идёт в той же транзакции, что и удаление: если
+    состав успели пополнить в другой вкладке, черновик не удаляется, а
+    возвращается непустой список ошибок (контракт как у `update_draft`).
+    Без проверки удаление безусловное (сетка и шапка карточки).
+    """
+    if require_empty:
+        member_exists = db.scalars(
+            select(ScheduleDraftMember.id)
+            .where(ScheduleDraftMember.draft_id == draft.id)
+            .limit(1)
+        ).first()
+        if member_exists is not None:
+            return [STALE_DELETE_MESSAGE]
+
     db.delete(draft)
     db.commit()
+    return []
 
 
 def default_duration(db: Session, tutor_id: str) -> int:

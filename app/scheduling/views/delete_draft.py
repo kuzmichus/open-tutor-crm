@@ -5,6 +5,12 @@
 (без JS). При наличии учеников текст подтверждения дополнительно
 предупреждает, что состав и интервалы удалятся.
 
+Быстрое удаление пустого черновика приходит со скрытым `expect_empty=1`:
+сервис заново проверяет состав в той же транзакции. Если в другой вкладке
+его успели пополнить, удаление отменяется и ответ — 303 на карточку с
+`?stale_delete=1` (guard стоит до ветки htmx: удаления не было, события
+`schedule-deleted` быть не должно).
+
 Чужой черновик отвечает как отсутствующий (404).
 """
 
@@ -25,7 +31,7 @@ LIST_URL = "/tutor/schedules"
 
 
 @router.post("/tutor/schedules/{draft_id}/delete", response_class=HTMLResponse)
-def delete_draft_view(
+async def delete_draft_view(
     request: Request,
     draft_id: str,
     db: Session = Depends(get_db),
@@ -33,7 +39,18 @@ def delete_draft_view(
 ):
     """Удаляет черновик; чужой черновик отвечает как отсутствующий (404)."""
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
-    delete_draft(db, draft)
+
+    # Guard срабатывает по наличию поля, а не по его значению: форму могла
+    # отправить устаревшая вкладка. Проверка идёт до ветки htmx — при отказе
+    # сетку вставлять нельзя, контейнера #schedules-grid на карточке нет.
+    form = await request.form()
+    require_empty = "expect_empty" in form
+    errors = delete_draft(db, draft, require_empty=require_empty)
+    if errors:
+        return RedirectResponse(
+            url=f"/tutor/schedules/{draft_id}?stale_delete=1",
+            status_code=303,
+        )
 
     if not is_htmx(request):
         return RedirectResponse(url=LIST_URL, status_code=303)
