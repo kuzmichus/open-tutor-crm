@@ -5,92 +5,410 @@
 явному запуску (`run=True`); без него секция показывает начальную
 подсказку, не читая интервалы и не считая окна.
 
-Движок различает пустоту единым исходом, поэтому причины поясняет этот
-сервис: наличие интервалов проверяется по участникам через пакетную
-выборку `drafts.list_intervals_by_member` (интервалы принадлежат
-участникам, и пустой словарь-группировка не означает «интервалов нет»).
+Одна итерация авторазбиения (TOCRM-84) — один снимок `split_data`:
+одиночный план, пригодность, причины и предложенная подгруппа считаются
+по одним и тем же данным, а не двумя независимыми реализациями.
 """
 
 from sqlalchemy.orm import Session
 
-from app.common.services.plural import plural
 from app.scheduling.models.schedule_draft import ScheduleDraft
-from app.scheduling.services import availability
-from app.scheduling.services.drafts import list_intervals_by_member, member_student_ids
+from app.scheduling.services import presentation
+from app.scheduling.services.plan_next_group import MAX_ELIGIBLE
+from app.scheduling.services.split_data import SplitSnapshot, split_snapshot
+from app.scheduling.services.split_plan import LIMIT_FEW
+from app.scheduling.services.window_lessons import next_group_name
 
 # Подпись горизонта: она объясняет, какие недели проверены.
-HORIZON_LABEL = "4 недели со следующего понедельника"
+HORIZON_LABEL = presentation.HORIZON_LABEL
 
-INITIAL_HINT = "Нажмите «Подобрать окна», чтобы увидеть варианты"
-NO_INTERVALS = "Сначала добавьте интервалы доступности"
-NO_WINDOWS = "Окон не нашлось — ослабьте интервалы или расширьте рабочее время"
-
-# Состояния секции для шаблона: подсказка, пусто без интервалов,
-# пусто с интервалами, результат.
+# Состояния секции: взаимоисключающие значения `windows_state`.
 STATE_HINT = "hint"
+STATE_EMPTY_DRAFT = "empty-draft"
+STATE_BELOW_MIN = "below-min"
+STATE_BAD_WORKDAY = "bad-workday"
 STATE_NO_INTERVALS = "no-intervals"
-STATE_EMPTY = "empty"
-STATE_RESULT = "result"
+STATE_TOO_MANY = "too-many"
+STATE_SINGLE = "single"
+STATE_SINGLE_PARTIAL = "single-partial"
+STATE_SPLIT = "split"
+STATE_SPLIT_PARTIAL = "split-partial"
+STATE_SPLIT_LIMITED = "split-limited"
+STATE_SPLIT_TERMINAL = "split-terminal"
+
+# Совместимость прежних имён (TOCRM-82): пустой результат с интервалами.
+STATE_EMPTY = STATE_EMPTY_DRAFT
+
+# Прежние константы оставлены как алиасы подписей: их импортируют
+# существующие тесты и сервисы.
+INITIAL_HINT = presentation.INITIAL_HINT
+NO_INTERVALS = presentation.NO_INTERVALS_MESSAGE
+NO_WINDOWS = presentation.NO_WINDOWS_MESSAGE
+shortfall_label = presentation.shortfall_label
 
 
-def shortfall_label(found: int, needed: int) -> str:
-    """Строка неполного набора: «Найдено 2 из 3 занятий в неделю».
+def _names(snapshot: SplitSnapshot, student_ids) -> list[str]:
+    """Имена учеников в переданном порядке."""
+    return [
+        snapshot.member_names.get(student_id, student_id)
+        for student_id in student_ids
+    ]
 
-    После «из N» существительное стоит в родительном падеже: «из 1 занятия»,
-    «из 2 занятий», «из 21 занятия». Поэтому в `plural` передаются формы
-    родительного падежа, а не именительного («занятие» дало бы «из 3 занятия»).
-    """
-    word = plural(needed, "занятия", "занятий", "занятий")
-    return f"Найдено {found} из {needed} {word} в неделю"
+
+def _panel_index(snapshot: SplitSnapshot) -> dict[str, int]:
+    return {
+        student_id: index
+        for index, student_id in enumerate(snapshot.member_names)
+    }
+
+
+def _excluded_rows(snapshot: SplitSnapshot, plan) -> list[dict]:
+    """Строки «Не вошли»: стадийные причины + `no-common-time` движка."""
+    reasons: dict[str, str] = {}
+    for exclusion in plan.merged_excluded(snapshot.excluded):
+        reasons.setdefault(exclusion.student_id, exclusion.reason)
+    order = _panel_index(snapshot)
+    return [
+        {
+            "student_id": student_id,
+            "name": snapshot.member_names.get(student_id, student_id),
+            "reason": reasons[student_id],
+            "reason_label": presentation.exclusion_reason_label(
+                reasons[student_id]
+            ),
+        }
+        for student_id in sorted(reasons, key=lambda value: order.get(value, 0))
+    ]
+
+
+def _stage_excluded_rows(snapshot: SplitSnapshot) -> list[dict]:
+    """Только первые пять причин: для одиночного частичного плана."""
+    order = _panel_index(snapshot)
+    return [
+        {
+            "student_id": exclusion.student_id,
+            "name": snapshot.member_names.get(
+                exclusion.student_id, exclusion.student_id
+            ),
+            "reason": exclusion.reason,
+            "reason_label": presentation.exclusion_reason_label(
+                exclusion.reason
+            ),
+        }
+        for exclusion in sorted(
+            snapshot.excluded, key=lambda item: order.get(item.student_id, 0)
+        )
+    ]
+
+
+def _shortfall(slots, draft: ScheduleDraft) -> str | None:
+    if len(slots) < draft.lessons_per_week:
+        return presentation.shortfall_label(
+            len(slots), draft.lessons_per_week
+        )
+    return None
+
+
+def _coverage(snapshot: SplitSnapshot, member_ids) -> str | None:
+    if len(member_ids) == snapshot.total_members:
+        return None
+    return presentation.coverage_label(
+        len(member_ids), snapshot.total_members
+    )
+
+
+def _group_context(
+    db: Session,
+    snapshot: SplitSnapshot,
+    plan,
+    draft: ScheduleDraft,
+    *,
+    with_name: bool,
+    with_remaining: bool,
+    with_excluded: bool,
+) -> dict:
+    """Общий контекст карточки «Предлагаемая группа» и предпросмотров."""
+    return {
+        "windows_group_member_ids": list(plan.member_ids),
+        "windows_group_members": _names(snapshot, plan.member_ids),
+        "windows_group_slots": list(plan.slots),
+        "windows_group_shortfall": _shortfall(plan.slots, draft),
+        "windows_group_coverage": _coverage(snapshot, plan.member_ids),
+        "windows_group_name": (
+            next_group_name(db, draft) if with_name else None
+        ),
+        "windows_group_can_create": bool(
+            with_name and plan.member_ids and plan.full_week
+        ),
+        "windows_group_excluded": (
+            _excluded_rows(snapshot, plan) if with_excluded else []
+        ),
+        "windows_group_remaining": (
+            _names(snapshot, plan.remaining) if with_remaining else []
+        ),
+        "windows_group_remaining_label": (
+            presentation.remaining_label(len(plan.remaining))
+            if with_remaining and plan.remaining
+            else None
+        ),
+    }
+
+
+def _base_context(
+    draft: ScheduleDraft, *, split_error: str = ""
+) -> dict:
+    return {
+        "draft": draft,
+        "windows_split_error": (
+            presentation.SPLIT_ERROR_MESSAGE if split_error else ""
+        ),
+    }
 
 
 def windows_context(
-    db: Session, draft: ScheduleDraft, *, run: bool = False
+    db: Session,
+    draft: ScheduleDraft,
+    *,
+    run: bool = False,
+    split_error: str = "",
+    done: bool = False,
 ) -> dict:
     """Контекст секции окон; движок вызывается только при `run=True`.
 
-    Горизонт показывается лишь там, где подбор реально применён: пустой
-    результат с интервалами и непустой результат. Ширина дня в контекст
-    не попадает — это внутренняя метрика ранжирования.
+    `split_error` — фиксированный текст «состав изменился» после
+    неудачной сверки слотов; произвольный query в разметку не попадает.
+    `done` учитывается только при пустом составе: ссылка «Подобрать окна»
+    его не повторяет, поэтому сообщение показывается один раз.
     """
+    context = _base_context(draft, split_error=split_error)
     if not run:
-        return {
-            "draft": draft,
-            "windows_state": STATE_HINT,
-            "windows_hint": INITIAL_HINT,
-        }
+        context.update(
+            {
+                "windows_state": STATE_HINT,
+                "windows_hint": presentation.INITIAL_HINT,
+            }
+        )
+        return context
 
-    slots = availability.plan_windows(db, draft)
+    snapshot = split_snapshot(db, draft)
+    total = snapshot.total_members
+    minimum = draft.min_members
 
-    # Кнопка «Создать занятия» видна только при непустом составе: группа
-    # без участников из окна не создаётся (TOCRM-83).
-    has_members = bool(member_student_ids(db, draft.id))
-
-    if not slots:
-        if not any(list_intervals_by_member(db, draft.id).values()):
-            return {
-                "draft": draft,
-                "windows_state": STATE_NO_INTERVALS,
-                "windows_empty": NO_INTERVALS,
+    if total == 0:
+        context.update(
+            {
+                "windows_state": STATE_EMPTY_DRAFT,
+                "windows_empty": (
+                    presentation.DONE_MESSAGE
+                    if done
+                    else presentation.EMPTY_DRAFT_MESSAGE
+                ),
                 "windows_can_create": False,
             }
-        return {
-            "draft": draft,
-            "windows_state": STATE_EMPTY,
-            "windows_empty": NO_WINDOWS,
-            "windows_horizon": HORIZON_LABEL,
+        )
+        return context
+
+    if total < minimum:
+        context.update(
+            {
+                "windows_state": STATE_BELOW_MIN,
+                "windows_empty": presentation.below_min_message(minimum),
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    if snapshot.workday_broken:
+        context.update(
+            {
+                "windows_state": STATE_BAD_WORKDAY,
+                "windows_empty": presentation.BAD_WORKDAY_MESSAGE,
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    if not snapshot.has_any_intervals:
+        context.update(
+            {
+                "windows_state": STATE_NO_INTERVALS,
+                "windows_empty": presentation.NO_INTERVALS_MESSAGE,
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    eligible = snapshot.eligible_ids
+    plan = snapshot.plan
+
+    if not eligible:
+        context.update(
+            {
+                "windows_state": STATE_SPLIT_TERMINAL,
+                "windows_message": presentation.terminal_empty_message(total),
+                "windows_group_excluded": _excluded_rows(snapshot, plan),
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    if len(eligible) < minimum:
+        context.update(
+            {
+                "windows_state": STATE_SPLIT_LIMITED,
+                "windows_limit_reason": LIMIT_FEW,
+                "windows_limit_message": presentation.limit_message(
+                    LIMIT_FEW, len(eligible), minimum
+                ),
+                "windows_terminal_hint": presentation.TERMINAL_HINT,
+                "windows_can_create": False,
+                **_group_context(
+                    db,
+                    snapshot,
+                    plan,
+                    draft,
+                    with_name=False,
+                    with_remaining=False,
+                    with_excluded=False,
+                ),
+            }
+        )
+        return context
+
+    if len(eligible) > MAX_ELIGIBLE:
+        context.update(
+            {
+                "windows_state": STATE_TOO_MANY,
+                "windows_message": presentation.too_many_message(len(eligible)),
+                "windows_too_many_members": _names(snapshot, eligible),
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    single_slots = snapshot.single_slots
+    single_full = len(single_slots) == draft.lessons_per_week
+    single_partial = bool(single_slots) and not single_full
+
+    # Полный одиночный план при составе ≤ max важнее разбиения.
+    if total <= draft.max_members and single_full:
+        context.update(
+            {
+                "windows_state": STATE_SINGLE,
+                "windows_slots": list(single_slots),
+                "windows_horizon": HORIZON_LABEL,
+                "windows_shortfall": None,
+                "windows_can_create": True,
+            }
+        )
+        return context
+
+    if plan.full_week and plan.member_ids and not plan.limit_reason:
+        context.update(
+            {
+                "windows_state": STATE_SPLIT,
+                "windows_horizon": HORIZON_LABEL,
+                "windows_can_create": False,
+                **_group_context(
+                    db,
+                    snapshot,
+                    plan,
+                    draft,
+                    with_name=True,
+                    with_remaining=True,
+                    with_excluded=True,
+                ),
+            }
+        )
+        return context
+
+    if plan.limit_reason:
+        context.update(
+            {
+                "windows_state": STATE_SPLIT_LIMITED,
+                "windows_limit_reason": plan.limit_reason,
+                "windows_limit_message": presentation.limit_message(
+                    plan.limit_reason, len(plan.member_ids), minimum
+                ),
+                "windows_terminal_hint": presentation.TERMINAL_HINT,
+                "windows_horizon": (
+                    HORIZON_LABEL
+                    if plan.limit_reason != LIMIT_FEW
+                    else None
+                ),
+                "windows_can_create": False,
+                **_group_context(
+                    db,
+                    snapshot,
+                    plan,
+                    draft,
+                    with_name=False,
+                    with_remaining=False,
+                    with_excluded=plan.limit_reason == "tiny",
+                ),
+            }
+        )
+        return context
+
+    if plan.terminal or not plan.member_ids:
+        context.update(
+            {
+                "windows_state": STATE_SPLIT_TERMINAL,
+                "windows_message": presentation.TERMINAL_NO_SLOTS_MESSAGE,
+                "windows_group_excluded": _excluded_rows(snapshot, plan),
+                "windows_can_create": False,
+            }
+        )
+        return context
+
+    # Частичный план: лучшая подгруппа равна всему составу или меньше него.
+    if (
+        total <= draft.max_members
+        and len(plan.member_ids) == total
+        and plan.member_ids
+    ):
+        context.update(
+            {
+                "windows_state": STATE_SINGLE_PARTIAL,
+                "windows_slots": list(plan.slots),
+                "windows_horizon": HORIZON_LABEL,
+                "windows_shortfall": _shortfall(plan.slots, draft),
+                "windows_can_create": True,
+                "windows_single_excluded": _stage_excluded_rows(snapshot),
+            }
+        )
+        return context
+
+    context.update(
+        {
+            "windows_state": STATE_SPLIT_PARTIAL,
             "windows_can_create": False,
+            **_group_context(
+                db,
+                snapshot,
+                plan,
+                draft,
+                with_name=False,
+                with_remaining=False,
+                with_excluded=False,
+            ),
         }
-
-    shortfall = None
-    if len(slots) < draft.lessons_per_week:
-        shortfall = shortfall_label(len(slots), draft.lessons_per_week)
-
-    return {
-        "draft": draft,
-        "windows_state": STATE_RESULT,
-        "windows_slots": slots,
-        "windows_horizon": HORIZON_LABEL,
-        "windows_shortfall": shortfall,
-        "windows_can_create": has_members,
-    }
+    )
+    if total > draft.max_members:
+        context["windows_split_partial_hint"] = (
+            "В черновике больше учеников, чем максимум группы "
+            f"({draft.max_members}). Уменьшите состав или ослабьте "
+            "интервалы, чтобы собрать полную неделю."
+        )
+    elif single_partial:
+        # Частичный одиночный план по всему составу допустим: показываем
+        # его с кнопками, а список «Не вошли» — только под ним.
+        context.update(
+            {
+                "windows_single_slots": list(single_slots),
+                "windows_single_shortfall": _shortfall(single_slots, draft),
+                "windows_single_can_create": True,
+                "windows_single_excluded": _stage_excluded_rows(snapshot),
+            }
+        )
+    return context

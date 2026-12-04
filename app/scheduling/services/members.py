@@ -56,19 +56,28 @@ def delete_member(db: Session, member: ScheduleDraftMember) -> None:
     db.commit()
 
 
-def clear_members(db: Session, draft: ScheduleDraft) -> None:
-    """Удаляет всех участников черновика; без коммита (TOCRM-83).
+def clear_members(
+    db: Session,
+    draft: ScheduleDraft,
+    student_ids: list[str] | tuple[str, ...] | None = None,
+) -> None:
+    """Удаляет участников черновика; без коммита (TOCRM-83, TOCRM-84).
+
+    `student_ids=None` — весь состав (прежнее поведение); список — только
+    указанные ученики. Пустой список — безопасный no-op, а не «удалить
+    всё»: POST с пустым `member_ids` не должен очищать черновик.
 
     Коммит делает вызывающая сторона — одной транзакцией с сохранением
     серии урока: при ошибке откатываются обе операции. Интервалы
     участников уходят каскадом (FK `ON DELETE CASCADE`), сам черновик
     и его параметры остаются.
     """
-    db.execute(
-        delete(ScheduleDraftMember).where(
-            ScheduleDraftMember.draft_id == draft.id
-        )
-    )
+    condition = [ScheduleDraftMember.draft_id == draft.id]
+    if student_ids is not None:
+        if not student_ids:
+            return
+        condition.append(ScheduleDraftMember.student_id.in_(list(student_ids)))
+    db.execute(delete(ScheduleDraftMember).where(*condition))
 
 
 def addable_options_json(db: Session, tutor_id: str, draft_id: str) -> str:

@@ -25,6 +25,8 @@ def windows_partial(
     request: Request,
     draft_id: str,
     run: str = "",
+    split_error: str = "",
+    done: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
@@ -33,5 +35,11 @@ def windows_partial(
     return templates.TemplateResponse(
         request,
         "scheduling/_windows.html",
-        windows_context(db, draft, run=run == "1"),
+        windows_context(
+            db,
+            draft,
+            run=run == "1",
+            split_error=split_error,
+            done=done == "1",
+        ),
     )

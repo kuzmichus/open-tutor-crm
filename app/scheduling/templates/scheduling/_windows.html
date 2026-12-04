@@ -1,15 +1,124 @@
-{# Секция «Предложенные окна»: результат движка подбора TOCRM-81.
+{# Секция «Предложенные окна»: результат движка подбора (TOCRM-81/82/84).
 
-   Контекст: draft и одно из четырёх состояний:
-   - windows_state = "hint"         — до первого расчёта;
-   - "no-intervals"                 — пусто, интервалов нет;
-   - "empty"                        — пусто, интервалы есть;
-   - "result"                       — слоты, горизонт, строка неполноты.
+   Контекст: draft, `windows_split_error` и одно взаимоисключающее
+   `windows_state`:
+   - "hint"           — до первого расчёта;
+   - "empty-draft"    — в черновике нет учеников;
+   - "below-min"      — состав меньше минимума группы;
+   - "bad-workday"    — битые границы рабочего дня;
+   - "no-intervals"   — интервалов нет;
+   - "too-many"       — пригодных больше 20;
+   - "single"         — полный план по всему составу;
+   - "single-partial" — неполный план по всему составу;
+   - "split"          — предложенная подгруппа с кнопкой создания;
+   - "split-limited"  — терминальный предпросмотр (few/small-week/tiny);
+   - "split-terminal" — распределять больше некого;
+   - "split-partial"  — подгруппа без полной недели, только предпросмотр.
 
    Один шаблон на два пути: партиал `/windows` и полная страница с
-   `?run=1`. Кнопка «Создать занятия» (TOCRM-83) — обычная POST-форма на
-   каждой карточке окна: создаёт группу из состава черновика и ведёт
-   на форму урока; видна только при непустом составе (`windows_can_create`). #}
+   `?run=1`. Кнопка «Создать занятия» — обычная POST-форма: в одиночном
+   режиме окно `weekday`/`start_min`, в авторазбиении — повторяющиеся
+   `slot` и `member_ids` подгруппы (TOCRM-84). #}
+
+{# Одиночный план: карточки слотов с кнопкой создания всего состава. #}
+{% macro single_plan(draft, slots, shortfall, can_create) %}
+{% if slots %}
+<ul class="schedule-plan__slots">
+    {% for window in slots %}
+    <li class="schedule-plan__slot">
+        <span class="schedule-plan__slot-label">
+            {{ schedule_window_label(window) }}
+        </span>
+        {% if can_create %}
+        {# Обычная POST-форма: создание группы — мутация, hx-get для
+           неё не используется. #}
+        <form class="schedule-plan__slot-form"
+              method="post"
+              action="/tutor/schedules/{{ draft.id }}/create-lessons">
+            <input type="hidden" name="weekday" value="{{ window.weekday }}">
+            <input type="hidden" name="start_min" value="{{ window.start_min }}">
+            <button class="btn btn--outline btn--sm" type="submit">
+                <i data-lucide="calendar-plus"></i>
+                Создать занятия
+            </button>
+        </form>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endif %}
+{% if shortfall %}
+<p class="schedule-plan__note">{{ shortfall }}</p>
+{% endif %}
+{% endmacro %}
+
+{# Список «Не вошли»: имя и причина исключения. #}
+{% macro excluded_list(rows) %}
+{% if rows %}
+<div class="schedule-split__excluded">
+    <p class="schedule-split__note">Не вошли в группу:</p>
+    <ul class="schedule-split__members">
+        {% for row in rows %}
+        <li class="schedule-split__member">
+            {{ row.name }} — {{ row.reason_label }}
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Предпросмотр подгруппы: состав, слоты, охват и (при разрешении) кнопка. #}
+{% macro group_card(draft, members, member_ids, slots, name, shortfall, coverage, can_create) %}
+{% if members %}
+<div class="schedule-split">
+    <h3 class="schedule-split__title">Предлагаемая группа</h3>
+    {% if name %}
+    <p class="schedule-split__name">Название: {{ name }}</p>
+    {% endif %}
+    <ul class="schedule-split__members">
+        {% for member_name in members %}
+        <li class="schedule-split__member">{{ member_name }}</li>
+        {% endfor %}
+    </ul>
+    {% if slots %}
+    <ul class="schedule-plan__slots">
+        {% for window in slots %}
+        <li class="schedule-plan__slot">
+            <span class="schedule-plan__slot-label">
+                {{ schedule_window_label(window) }}
+            </span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% if shortfall %}
+    <p class="schedule-plan__note">{{ shortfall }}</p>
+    {% endif %}
+    {% if coverage %}
+    <p class="schedule-plan__note">{{ coverage }}</p>
+    {% endif %}
+    {% if can_create %}
+    <form class="schedule-split__actions"
+          method="post"
+          action="/tutor/schedules/{{ draft.id }}/create-lessons">
+        {% for window in slots %}
+        <input type="hidden" name="slot"
+               value="{{ window.weekday }}:{{ window.start_min }}">
+        {% endfor %}
+        {% for student_id in member_ids %}
+        <input type="hidden" name="member_ids" value="{{ student_id }}">
+        {% endfor %}
+        <button class="btn btn--outline btn--sm" type="submit">
+            <i data-lucide="calendar-plus"></i>
+            Создать занятия
+        </button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
 <section class="schedule-plan" aria-labelledby="draft-windows-title">
     <div class="schedule-plan__head">
         <h2 class="schedule-plan__title" id="draft-windows-title">
@@ -27,41 +136,84 @@
         </a>
     </div>
 
+    {# Фиксированный текст: произвольный query в разметку не попадает. #}
+    {% if windows_split_error %}
+    <div class="error" role="alert">{{ windows_split_error }}</div>
+    {% endif %}
+
     {% if windows_state == "hint" %}
     <p class="schedule-plan__hint">{{ windows_hint }}</p>
-    {% elif windows_state in ("no-intervals", "empty") %}
+
+    {% elif windows_state in ("empty-draft", "below-min", "bad-workday", "no-intervals") %}
     <p class="schedule-empty">{{ windows_empty }}</p>
+
+    {% elif windows_state == "too-many" %}
+    <p class="schedule-empty">{{ windows_message }}</p>
+    {% if windows_too_many_members %}
+    <ul class="schedule-split__members">
+        {% for member_name in windows_too_many_members %}
+        <li class="schedule-split__member">{{ member_name }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% elif windows_state in ("single", "single-partial") %}
+    <p class="schedule-plan__note">{{ windows_horizon }}</p>
+    {{ single_plan(draft, windows_slots, windows_shortfall, windows_can_create) }}
+    {{ excluded_list(windows_single_excluded) }}
+
+    {% elif windows_state == "split-terminal" %}
+    <p class="schedule-empty">{{ windows_message }}</p>
+    {{ excluded_list(windows_group_excluded) }}
+
+    {% elif windows_state in ("split", "split-limited", "split-partial") %}
+    {% if windows_limit_message %}
+    <p class="schedule-empty">{{ windows_limit_message }}</p>
+    {% endif %}
+    {% if windows_terminal_hint %}
+    <p class="schedule-plan__note">{{ windows_terminal_hint }}</p>
+    {% endif %}
     {% if windows_horizon %}
     <p class="schedule-plan__note">{{ windows_horizon }}</p>
     {% endif %}
-    {% elif windows_state == "result" %}
-    <p class="schedule-plan__note">{{ windows_horizon }}</p>
-    <ul class="schedule-plan__slots">
-        {% for window in windows_slots %}
-        <li class="schedule-plan__slot">
-            <span class="schedule-plan__slot-label">
-                {{ schedule_window_label(window) }}
-            </span>
-            {% if windows_can_create %}
-            {# Обычная POST-форма: создание группы — мутация, hx-get для
-               неё не используется. Чужой/несуществующий черновик в query
-               не попадает — id из контекста проверенного черновика. #}
-            <form class="schedule-plan__slot-form"
-                  method="post"
-                  action="/tutor/schedules/{{ draft.id }}/create-lessons">
-                <input type="hidden" name="weekday" value="{{ window.weekday }}">
-                <input type="hidden" name="start_min" value="{{ window.start_min }}">
-                <button class="btn btn--outline btn--sm" type="submit">
-                    <i data-lucide="calendar-plus"></i>
-                    Создать занятия
-                </button>
-            </form>
-            {% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    {% if windows_shortfall %}
-    <p class="schedule-plan__note">{{ windows_shortfall }}</p>
+
+    {{ group_card(
+        draft,
+        windows_group_members,
+        windows_group_member_ids,
+        windows_group_slots,
+        windows_group_name,
+        windows_group_shortfall,
+        windows_group_coverage,
+        windows_group_can_create
+    ) }}
+    {{ excluded_list(windows_group_excluded) }}
+
+    {% if windows_group_remaining_label %}
+    <div class="schedule-split__remaining">
+        <p class="schedule-split__note">{{ windows_group_remaining_label }}</p>
+        <ul class="schedule-split__members">
+            {% for member_name in windows_group_remaining %}
+            <li class="schedule-split__member">{{ member_name }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    {% if windows_split_partial_hint %}
+    <p class="schedule-plan__note">{{ windows_split_partial_hint }}</p>
+    {% endif %}
+
+    {# Частичный одиночный план по всему составу допустим: показываем его
+       с кнопками под предпросмотром подгруппы. #}
+    {% if windows_single_slots %}
+    {{ single_plan(
+        draft,
+        windows_single_slots,
+        windows_single_shortfall,
+        windows_single_can_create
+    ) }}
+    {{ excluded_list(windows_single_excluded) }}
     {% endif %}
     {% endif %}
 </section>

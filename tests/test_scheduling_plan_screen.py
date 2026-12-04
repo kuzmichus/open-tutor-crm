@@ -36,9 +36,11 @@ def owner(client, tutor_factory):
 
 def _create_draft(client, name="Черновик окон", **overrides):
     """Создаёт черновик формой; возвращает его id."""
+    # Минимум 1: сценарии TOCRM-82 проверяют движок на одном участнике.
+    # Состояние «меньше минимума» покрывают тесты авторазбиения TOCRM-84.
     data = {
         "name": name,
-        "min_members": "2",
+        "min_members": "1",
         "max_members": "4",
         "duration_min": "60",
         "lessons_per_week": "2",
@@ -153,6 +155,9 @@ def test_button_targets_partial_and_full_page(owner, client):
 def test_button_stays_available_without_intervals(owner, client):
     """Кнопка не скрывается при пустых интервалах: нажатие даёт подсказку."""
     draft_id = _create_draft(client)
+    # Участник без интервалов — состояние «сначала добавьте интервалы»,
+    # а не «в черновике нет учеников».
+    _ensure_member(client, draft_id)
 
     page = client.get(f"/tutor/schedules/{draft_id}").text
     response = client.get(
@@ -172,6 +177,7 @@ def test_button_stays_available_without_intervals(owner, client):
 def test_empty_result_without_intervals(owner, client):
     """Интервалов нет — секция просит их добавить, горизонта нет."""
     draft_id = _create_draft(client)
+    _ensure_member(client, draft_id)
 
     response = client.get(
         f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
@@ -183,8 +189,8 @@ def test_empty_result_without_intervals(owner, client):
     assert HORIZON not in response.text
 
 
-def test_empty_result_with_intervals_explains_horizon(owner, client):
-    """Интервалы есть, но окно короче занятия — пусто и горизонт."""
+def test_empty_result_with_intervals_explains_reason(owner, client):
+    """Интервалы есть, но окно короче занятия — терминальная причина."""
     draft_id = _create_draft(client)
     _add_interval(client, draft_id, 0, "10:00", "10:30")
 
@@ -192,10 +198,12 @@ def test_empty_result_with_intervals_explains_horizon(owner, client):
         f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
     )
 
-    assert NO_WINDOWS in response.text
+    assert "остались 1 без подходящих окон" in response.text
+    assert "окно короче длительности занятия" in response.text
     assert 'class="schedule-empty"' in response.text
     assert NO_INTERVALS not in response.text
-    assert HORIZON in response.text
+    # У терминального состояния горизонта нет: расчёт не дал кандидатов.
+    assert HORIZON not in response.text
 
 
 # --------------------------------------------------------------------------
