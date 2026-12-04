@@ -40,7 +40,7 @@ POST принимает форму: одиночный урок либо, при
 подтвердит отправку (`ack_unavailable=1`).
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -108,17 +108,19 @@ def new_lesson_form(
     draft_id: str | None = None,
     weekday: str | None = None,
     start_min: str | None = None,
+    slot: list[str] | None = Query(default=None),
+    member_ids: list[str] | None = Query(default=None),
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
     """Форма создания: модальный фрагмент (htmx) или полная страница.
 
     Про параметры `starts_at`/`duration_min`/`ack_unavailable` — см.
-    docstring модуля; про `group_id`/`draft_id`/`weekday`/`start_min` —
-    в `schedule_prefill`. `?ack_unavailable=1` приходит из календаря
-    после клиентского подтверждения и переносится скрытым полем:
-    повторно сервер не спрашивает (design.md D5, п. 4), но проверку
-    всё равно выполняет.
+    docstring модуля; про `group_id`/`draft_id`/`weekday`/`start_min` и
+    повторяющиеся `slot`/`member_ids` — в `schedule_prefill`.
+    `?ack_unavailable=1` приходит из календаря после клиентского
+    подтверждения и переносится скрытым полем: повторно сервер не
+    спрашивает (design.md D5, п. 4), но проверку всё равно выполняет.
     """
     tutor = db.get(Tutor, tutor_id)
     prefill = parse_starts_at(starts_at, tutor)
@@ -137,6 +139,8 @@ def new_lesson_form(
         draft_id=draft_id,
         weekday=weekday,
         start_min=start_min,
+        slots=slot,
+        member_ids=member_ids,
     )
     data.update(draft_prefill or {})
     return _render_form(
@@ -208,23 +212,35 @@ def _series_is_complete(
     return required <= created
 
 
-def _group_contains_draft_students(
+def _cleanup_target_ids(
     db: Session, data: dict, draft: ScheduleDraft
-) -> bool:
-    """Выбранная группа содержит весь состав черновика (TOCRM-83).
+) -> set[str]:
+    """Кого удалить из черновика после полной серии (TOCRM-83/84).
+
+    Без `member_ids` — весь состав черновика (прежнее поведение). С
+    `member_ids` — только присланная подгруппа: авторазбиение переводит в
+    группу часть состава, остальные ученики и их интервалы остаются.
+    Пустой присланный список — безопасный no-op, а не «удалить всё».
 
     На полноценной странице пользователь может сменить созданную группу
     на другую свою: тогда занятия созданы не для учеников черновика, и
-    удалять их из черновика нельзя. Очистка допускается только когда
-    цель действительно содержит всех переводимых учеников (совпадение
-    по включению: у группы могут быть и другие участники).
+    удалять их нельзя. Очистка допускается, только когда цель содержит
+    всех переводимых учеников (совпадение по включению: у группы могут
+    быть и другие участники).
     """
     group_id = data.get("group_id")
     if not group_id:
-        return False
-    expected = set(member_student_ids(db, draft.id))
-    if not expected:
-        return False
+        return set()
+
+    current = set(member_student_ids(db, draft.id))
+    raw_members = data.get("member_ids")
+    if raw_members is None:
+        expected = current
+    else:
+        expected = {student_id for student_id in raw_members if student_id}
+    if not expected or not expected <= current:
+        return set()
+
     actual = set(
         db.scalars(
             select(GroupMember.student_id).where(
@@ -232,7 +248,7 @@ def _group_contains_draft_students(
             )
         ).all()
     )
-    return expected <= actual
+    return expected if expected <= actual else set()
 
 
 @router.post(LESSONS_URL, response_class=HTMLResponse)
@@ -249,6 +265,14 @@ async def create_lesson_view(
     tutor = db.get(Tutor, tutor_id)
     form = await request.form()
     data, errors = parse_lesson_form(form, tutor)
+    # Контекст подгруппы (TOCRM-84): `None` — поле не пришло (старый режим
+    # очистки всего состава), список — явный выбор. Пустой присланный
+    # список остаётся списком и не превращается в «удалить всё».
+    data["member_ids"] = (
+        [value for value in form.getlist("member_ids") if value]
+        if "member_ids" in form
+        else None
+    )
     errors += validate_targets(db, tutor_id, data)
     # Создание всегда даёт «Запланирован» (спека lesson-management): поля
     # «Проведение» в форме создания нет, и присланный статус — мусор от
@@ -278,9 +302,11 @@ async def create_lesson_view(
             ):
                 # Состав удаляется только если выбранная группа действительно
                 # содержит переводимых учеников: цель могли сменить на другую
-                # свою группу — тогда серия сохраняется без очистки.
-                if _group_contains_draft_students(db, data, draft):
-                    clear_members(db, draft)
+                # свою группу — тогда серия сохраняется без очистки. При
+                # авторазбиении удаляется только присланная подгруппа.
+                target_ids = _cleanup_target_ids(db, data, draft)
+                if target_ids:
+                    clear_members(db, draft, target_ids)
                 db.commit()
             elif not errors:
                 # Серия валидна, но полнота не достигнута: подтверждаем
@@ -300,12 +326,22 @@ async def create_lesson_view(
             db,
             tutor,
             # Ошибка/предупреждение перерисовывают ту же страницу, с которой
-            # пришла форма из черновика: draft_id сохранён, значения полей
-            # и предзаполнение не теряются (TOCRM-83).
+            # пришла форма из черновика: draft_id и member_ids сохранены,
+            # значения полей и предзаполнение не теряются (TOCRM-83/84).
             full_page=draft is not None,
             data=data,
             errors=errors,
             unavailable_warning=warning_context(warning),
+        )
+
+    # После сохранения серии из черновика возвращаемся в него с явным
+    # запуском разбиения: следующая итерация считает уже оставшийся
+    # состав (TOCRM-84). `done=1` — только когда очистка опустошила
+    # состав. Одиночный урок переход не меняет.
+    if draft is not None and data.get("repeat"):
+        suffix = "&done=1" if not member_student_ids(db, draft.id) else ""
+        return RedirectResponse(
+            f"/tutor/schedules/{draft.id}?run=1{suffix}", status_code=303
         )
 
     return saved_response(request, "lesson-saved", LESSONS_URL)

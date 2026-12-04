@@ -473,10 +473,12 @@ def lesson_form_context(
         "modal_target": modal_target,
         "errors": errors or [],
         "form": values,
-        # Контекст перехода из окна (TOCRM-83): скрытое поле страницы
+        # Контекст перехода из окна (TOCRM-83/84): скрытое поле страницы
         # переносит id черновика в POST, чтобы очистка состава нашла
-        # черновик и при повторной отрисовке после ошибки.
+        # черновик и при повторной отрисовке после ошибки. `member_ids` —
+        # подгруппа авторазбиения: очистка после серии адресная.
         "draft_id": (data or {}).get("draft_id") or "",
+        "member_ids": list((data or {}).get("member_ids") or []),
         "student_id": student_id or "",
         "student_name": student_name,
         "group_id": group_id or "",

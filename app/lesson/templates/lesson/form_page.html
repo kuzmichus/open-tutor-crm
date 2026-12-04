@@ -56,6 +56,12 @@
                 {% if draft_id %}
                 <input type="hidden" name="draft_id" value="{{ draft_id }}">
                 {% endif %}
+                {# Подгруппа авторазбиения (TOCRM-84): по этим id после
+                   полной серии адресно очищается состав черновика. При
+                   повторной отрисовке после ошибки список сохраняется. #}
+                {% for student_id in member_ids %}
+                <input type="hidden" name="member_ids" value="{{ student_id }}">
+                {% endfor %}
                 {% include "lesson/_fields.html" %}
                 <div class="lesson-page__actions">
                     <a class="btn btn--ghost"
