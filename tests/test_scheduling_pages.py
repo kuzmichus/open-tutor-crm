@@ -79,14 +79,34 @@ def test_schedules_page_renders_header_and_button(owner, client):
 
 
 def test_schedules_page_marks_sidebar_item_active(owner, client):
-    """Активный пункт сайдбара — «Расписание»."""
+    """Активный пункт сайдбара — «Составление расписания»."""
     page = client.get("/tutor/schedules").text
     start = page.index('<aside class="sidebar"')
     sidebar_html = page[start : page.index("</aside>", start)]
-    assert 'href="/tutor/schedules"' in sidebar_html
-    assert 'class="nav-item nav-item--active"' in sidebar_html
-    assert 'aria-current="page"' in sidebar_html
-    assert "Расписание" in sidebar_html
+    # Ссылка пункта: подпись, иконка и активное состояние — у неё самой,
+    # а не где-то в сайдбаре.
+    link_start = sidebar_html.index('href="/tutor/schedules"')
+    link = sidebar_html[link_start : sidebar_html.index("</a>", link_start)]
+    assert 'class="nav-item nav-item--active"' in link
+    assert 'aria-current="page"' in link
+    assert 'data-lucide="calendar-cog"' in link
+    assert "Составление расписания" in link
+
+
+def test_schedules_sidebar_item_stands_after_lessons(owner, client):
+    """Пункт стоит после «Уроков» и до «Финансов», в группе с уроками."""
+    page = client.get("/tutor/schedules").text
+    start = page.index('<aside class="sidebar"')
+    sidebar_html = page[start : page.index("</aside>", start)]
+
+    lessons = sidebar_html.index('href="/tutor/lessons"')
+    schedules = sidebar_html.index('href="/tutor/schedules"')
+    finance = sidebar_html.index('href="/tutor/finance"')
+    assert lessons < schedules < finance
+    # Между «Уроками» и «Составлением расписания» нет разделителя: это
+    # одна группа меню.
+    between = sidebar_html[lessons:schedules]
+    assert "nav-divider" not in between
 
 
 def test_schedules_page_empty_state(owner, client):
@@ -207,8 +227,9 @@ def test_draft_page_renders_members_panel(owner, client):
     # Панель одна: отдельного общего списка интервалов больше нет.
     assert 'id="draft-members"' in page.text
     assert 'id="draft-intervals"' not in page.text
-    # Пустое состояние панели состава.
-    assert "Учеников пока нет — добавьте первого." in page.text
+    # Пустое состояние панели состава — блок удаления пустого черновика.
+    assert "В черновике нет учеников. Добавьте ученика или удалите черновик." in page.text
+    assert "Удалить пустой черновик" in page.text
     # Кнопка редактирования и двухшаговое удаление на месте.
     assert f'hx-get="/tutor/schedules/{draft_id}/edit"' in page.text
     assert f'action="/tutor/schedules/{draft_id}/delete"' in page.text
@@ -267,7 +288,7 @@ def test_members_partial_empty_state(owner, client):
         draft_id = db.query(ScheduleDraft).filter_by(name="Пустой состав").one().id
 
     partial = client.get(f"/tutor/schedules/{draft_id}/members")
-    assert "Учеников пока нет — добавьте первого." in partial.text
+    assert "В черновике нет учеников. Добавьте ученика или удалите черновик." in partial.text
 
 
 def test_intervals_partial_renders_panel(owner, client, student_factory):

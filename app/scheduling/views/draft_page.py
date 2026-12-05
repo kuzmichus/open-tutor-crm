@@ -19,6 +19,7 @@ from app.scheduling.services.access import get_owned_schedule_draft, require_tut
 from app.scheduling.services.page_context import page_context
 from app.scheduling.services.panel_context import draft_page_context
 from app.scheduling.services.plan_view import windows_context
+from app.scheduling.services.presentation import STALE_DELETE_MESSAGE
 from app.templating import templates
 
 router = APIRouter()
@@ -32,6 +33,7 @@ def draft_page(
     create_error: str = "",
     split_error: str = "",
     done: str = "",
+    stale_delete: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
@@ -41,7 +43,9 @@ def draft_page(
     штатная валидация группы не пропустила автоимя: ошибку показываем на
     карточке, а не теряем при молчаливом редиректе. `?split_error=` —
     фиксированное сообщение о расхождении слотов (TOCRM-84); `?done=1` —
-    состав опустел после последней серии.
+    состав опустел после последней серии. `?stale_delete=1` — быстрая
+    кнопка удаления пустого черновика сработала при уже пополненном составе
+    (TOCRM-85): удаление отменено, флаг живёт в адресе как `done`.
     """
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
     # Оба контекста несут ключ `draft`, поэтому объединяем словари, а не
@@ -58,6 +62,10 @@ def draft_page(
     }
     if create_error:
         context["create_error"] = create_error
+    # Текст фиксированный: query-параметр — только флаг, произвольную строку
+    # из адреса в разметку не подставляем.
+    if stale_delete == "1":
+        context["stale_delete_message"] = STALE_DELETE_MESSAGE
     return templates.TemplateResponse(
         request,
         "scheduling/draft.html",

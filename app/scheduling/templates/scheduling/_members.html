@@ -11,7 +11,10 @@
    `picker.js`: выбор в списке сразу отправляет POST на
    `/tutor/schedules/{id}/members` (Alpine-фабрика `schedulingPicker` из
    scheduling.js). Ответ — этот же партиал, htmx подменяет контейнер.
-   Удаление — обычная форма на строку. #}
+   Удаление — обычная форма на строку.
+
+   Пустой состав — блок предложения удалить черновик (TOCRM-85) вместо
+   старого пустого состояния. #}
 {% from "_person_picker.html" import person_picker with context %}
 <section class="schedule-block" aria-labelledby="draft-members-title">
     <div class="schedule-block__head">
@@ -61,7 +64,24 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p class="schedule-empty">Учеников пока нет — добавьте первого.</p>
+    {# Пустой состав: быстрый путь к удалению черновика. Обычная POST-форма
+       без htmx: на карточке нет контейнера #schedules-grid, и сетка в ответе
+       вставилась бы в середину страницы. Сервер заново проверяет состав —
+       если его пополнили в другой вкладке, удаление отменяется. #}
+    <div class="schedule-empty-draft">
+        <p class="schedule-empty-draft__text">
+            В черновике нет учеников. Добавьте ученика или удалите черновик.
+        </p>
+        <form class="schedule-empty-draft__action"
+              method="post"
+              action="/tutor/schedules/{{ draft.id }}/delete">
+            <input type="hidden" name="expect_empty" value="1">
+            <button class="btn btn--destructive" type="submit">
+                <i data-lucide="trash-2"></i>
+                Удалить пустой черновик
+            </button>
+        </form>
+    </div>
     {% endif %}
 
     <div class="schedule-add"
