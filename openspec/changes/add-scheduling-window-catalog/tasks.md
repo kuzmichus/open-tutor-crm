@@ -24,20 +24,20 @@
 
 ## 5. Клиентское состояние и ползунок
 
-- [ ] 5.1 Добавить Alpine-фабрику `windowCatalog` в `app/static/scheduling.js`: `selected`, `positions`, `disabled` по лимиту и дню недели, переписывание `value` чекбокса при движении, доступность кнопки.
-- [ ] 5.2 Разметить строку каталога `input[type=range]` с `min`/`max`/`step` из строки и декоративной подложкой; проверить вручную на деv-сервере (перетаскивание, шаг 5 минут, крайние позиции, клавиатура).
-- [ ] 5.3 Проверить тестом страницы черновика, что без JS чекбоксы имеют значение по умолчанию и форма отправляется (`uv run pytest -q tests/test_scheduling_pages.py`).
+- [x] 5.1 Добавить Alpine-фабрику `windowCatalog` в `app/static/scheduling.js`: `selected`, `positions`, `disabled` по лимиту и дню недели, переписывание `value` чекбокса при движении, доступность кнопки.
+- [x] 5.2 Разметить строку каталога `input[type=range]` с `min`/`max`/`step` из строки и декоративной подложкой; проверить вручную на деv-сервере (перетаскивание, шаг 5 минут, крайние позиции, клавиатура).
+- [x] 5.3 Проверить тестом страницы черновика, что без JS чекбоксы имеют значение по умолчанию и форма отправляется (`uv run pytest -q tests/test_scheduling_pages.py`).
 
 ## 6. Проверка POST и создание серии
 
-- [ ] 6.1 Удалить `_subgroup_changed` и заменить его проверкой допустимости каждого слота в `app/scheduling/views/create_window_lessons.py`; проверить `tests/test_scheduling_create_lessons.py` на валидный набор, недопустимый слот, пересечение слотов и устаревшую страницу.
-- [ ] 6.2 Научить путь без `member_ids` принимать набор `slot` (а не только одно `weekday`/`start_min`), сохранив совместимость со старым режимом; проверить тестом на черновик с составом, равным целиком, и N слотами.
-- [ ] 6.3 Запустить `uv run pytest -q tests/test_scheduling_create_lessons.py tests/test_scheduling_auto_split.py tests/test_scheduling_plan_screen.py` и убедиться, что переписанные ожидания зелёные.
+- [x] 6.1 Удалить `_subgroup_changed` и заменить его проверкой допустимости каждого слота в `app/scheduling/views/create_window_lessons.py`; проверить `tests/test_scheduling_create_lessons.py` на валидный набор, недопустимый слот, пересечение слотов и устаревшую страницу.
+- [x] 6.2 Научить путь без `member_ids` принимать набор `slot` (а не только одно `weekday`/`start_min`), сохранив совместимость со старым режимом; проверить тестом на черновик с составом, равным целиком, и N слотами.
+- [x] 6.3 Запустить `uv run pytest -q tests/test_scheduling_create_lessons.py tests/test_scheduling_auto_split.py tests/test_scheduling_plan_screen.py` и убедиться, что переписанные ожидания зелёные.
 
 ## 7. Документация и артефакты
 
-- [ ] 7.1 Обновить `CHANGELOG.md` и, если изменился пользовательский сценарий составления расписания, `README.md`; сверить формулировки с дельтой спеки.
-- [ ] 7.2 Пересобрать иконки, если в шаблоне появились новые (`uv run python scripts/build_icons.py`), и прогнать `uv run pytest -n auto`.
+- [x] 7.1 Обновить `CHANGELOG.md` и, если изменился пользовательский сценарий составления расписания, `README.md`; сверить формулировки с дельтой спеки.
+- [x] 7.2 Пересобрать иконки, если в шаблоне появились новые (`uv run python scripts/build_icons.py`), и прогнать `uv run pytest -n auto`.
 
 ## Workflow follow-up
 
