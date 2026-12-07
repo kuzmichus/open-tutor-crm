@@ -3707,7 +3707,16 @@
     color: var(--muted-foreground);
   }
 
-  .schedule-plan__slots {
+  /* Каталог окон волны (TOCRM-79): строка = окно дня недели, флажок
+     выбирает окно, ползунок двигает занятие внутри него. */
+  .schedule-catalog {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+    margin: 0;
+  }
+
+  .schedule-catalog__rows {
     display: flex;
     flex-direction: column;
     gap: calc(var(--space) * 2);
@@ -3716,25 +3725,97 @@
     list-style: none;
   }
 
-  .schedule-plan__slot {
+  .schedule-catalog__row {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: calc(var(--space) * 2);
+    flex-direction: column;
+    gap: calc(var(--space) * 1.5);
     padding: calc(var(--space) * 2);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
-    background: var(--muted);
+    background: var(--card);
+  }
+
+  .schedule-catalog__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: calc(var(--space));
+  }
+
+  .schedule-catalog__check {
+    display: inline-flex;
+    align-items: center;
+    gap: calc(var(--space));
     font-size: var(--text-sm);
     font-weight: 500;
+    cursor: pointer;
   }
 
-  .schedule-plan__slot-label {
-    flex: 1 1 auto;
+  .schedule-catalog__box {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--brand);
   }
 
-  .schedule-plan__slot-form {
+  .schedule-catalog__label {
+    min-width: 0;
+  }
+
+  .schedule-catalog__window {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  /* Дорожка ползунка: декоративная подложка под нативным range. Красные
+     отрезки — доли хода, занятые 15-минутной зоной соседнего занятия;
+     они приходят инлайновыми `--red-lead`/`--red-tail` от сервера. */
+  .schedule-catalog__slider {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 1.5rem;
+  }
+
+  .schedule-catalog__track {
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: 6px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--destructive) 0 var(--red-lead, 0%),
+      var(--success) var(--red-lead, 0%)
+        calc(100% - var(--red-tail, 0%)),
+      var(--destructive) calc(100% - var(--red-tail, 0%)) 100%
+    );
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .schedule-catalog__range {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    margin: 0;
+    accent-color: var(--brand);
+    background: transparent;
+  }
+
+  .schedule-catalog__neighbor {
+    font-size: var(--text-xs);
+    color: var(--warning-fg);
+  }
+
+  .schedule-catalog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: calc(var(--space) * 2);
     margin: 0;
   }
 
@@ -3847,6 +3928,17 @@
   .schedule-member {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  /* Шапка участника: имя и «Убрать» в одну строку. Отдельный flex-row
+     обязателен — у самого `.schedule-member` направление колонкой, и без
+     обёртки `flex-basis` у `.schedule-row__main` работал бы как высота. */
+  .schedule-member__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    width: 100%;
   }
 
   .schedule-member__intervals {

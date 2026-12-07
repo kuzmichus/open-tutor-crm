@@ -154,6 +154,42 @@ def window_label(window) -> str:
     return interval_label(window)
 
 
+# Подсказки каталога окон (TOCRM-79). Текст красной зоны живёт здесь, а не
+# в JS: клиент только подставляет число минут в готовую формулировку.
+RED_ZONE_HINT = "У края окна соседнее занятие — первые или последние 15 минут"
+NEIGHBOR_DISTANCE_TEMPLATE = "До соседнего занятия {minutes} мин"
+NEIGHBOR_TOUCH_LABEL = "Занятие вплотную к соседнему"
+
+
+def catalog_slot_label(weekday: int, start_min: int, duration_min: int) -> str:
+    """Строка каталога по позиции занятия: «Пн, 14:00–15:00»."""
+    return (
+        f"{weekday_label(weekday)}, {format_minutes(start_min)}–"
+        f"{format_minutes(start_min + duration_min)}"
+    )
+
+
+def catalog_window_note(row, duration_min: int) -> str:
+    """Подпись широкого окна: «окно с 14:00 до 16:00».
+
+    Окно, равное занятию, подписи не получает: позиция в нём одна, и
+    строка уже подписана временем занятия.
+    """
+    if row.window_end_min - row.window_start_min <= duration_min:
+        return ""
+    return (
+        f"окно с {format_minutes(row.window_start_min)} "
+        f"до {format_minutes(row.window_end_min)}"
+    )
+
+
+def neighbor_note(row) -> str:
+    """Статичная подсказка о красной зоне: работает и без скриптов."""
+    if not (row.has_neighbor_before or row.has_neighbor_after):
+        return ""
+    return RED_ZONE_HINT
+
+
 def params_label(draft) -> str:
     """Строка параметров карточки: «60 мин · 2 р/нед · мин. 2–макс. 10»."""
     return (
@@ -180,6 +216,11 @@ def register_template_helpers() -> None:
         schedule_members_label=members_label,
         schedule_interval_label=interval_label,
         schedule_window_label=window_label,
+        schedule_catalog_slot_label=catalog_slot_label,
+        schedule_catalog_window_note=catalog_window_note,
+        schedule_neighbor_note=neighbor_note,
+        schedule_neighbor_distance=NEIGHBOR_DISTANCE_TEMPLATE,
+        schedule_neighbor_touch=NEIGHBOR_TOUCH_LABEL,
         schedule_weekday_label=weekday_label,
         schedule_weekdays=WEEKDAY_LABELS,
         schedule_time=format_minutes,

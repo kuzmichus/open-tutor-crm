@@ -11,6 +11,7 @@ from app.database import SessionLocal
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.models.schedule_draft_interval import ScheduleDraftInterval
 from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
+from app.scheduling.services.plan_view import windows_context
 
 PASSWORD = "Секретный-Пароль-1"
 
@@ -411,3 +412,115 @@ def test_member_change_resets_windows(owner, client, student_factory):
     )
 
     assert response.headers["HX-Trigger"] == "schedule-changed"
+
+
+# --------------------------------------------------------------------------
+# Каталог окон (TOCRM-79)
+# --------------------------------------------------------------------------
+
+
+def test_context_has_catalog_instead_of_flat_slots(owner, client):
+    """В контексте секции каталог строк, а не прежний плоский `windows_slots`."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    with SessionLocal() as db:
+        context = windows_context(db, db.get(ScheduleDraft, draft_id), run=True)
+
+    assert "windows_slots" not in context
+    assert context["windows_state"] == "single-partial"
+    assert [row["value"] for row in context["windows_catalog"]] == ["0:1080"]
+    assert context["windows_catalog_limit"] == 2
+    assert context["windows_catalog_incomplete"] is True
+    assert context["windows_catalog_enabled"] is False
+
+
+def test_catalog_lists_every_available_weekday(owner, client):
+    """Строка каталога есть у каждого дня недели с подходящим окном."""
+    draft_id = _create_draft(client)
+    for weekday in range(6):
+        _add_interval(client, draft_id, weekday, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    for label in ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб"):
+        assert f"{label}, 18:00–19:00" in response.text
+    # Каталог — флажки позиции; прежней формы одного окна больше нет.
+    assert 'name="slot"' in response.text
+    assert 'name="weekday"' not in response.text
+
+
+def test_wide_window_shows_window_note(owner, client):
+    """Окно шире занятия подписано «окно с … до …»."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "14:00", "16:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Пн, 14:00–15:00" in response.text
+    assert "окно с 14:00 до 16:00" in response.text
+    # Позиция двигается ползунком: границы — позиции занятия на сетке 5 минут.
+    assert 'type="range"' in response.text
+    assert 'min="840" max="900" step="5"' in response.text
+
+
+def test_incomplete_catalog_hides_create_button(owner, client):
+    """Окон меньше занятий в неделю — кнопки создания нет ни при каких флагах."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Найдено 1 из 2 занятий в неделю" in response.text
+    assert "Создать занятия" not in response.text
+    # Лимит флагов всё равно прокинут в клиентское состояние.
+    assert 'x-data="windowCatalog(2, false)"' in response.text
+
+
+def test_full_catalog_shows_create_button(owner, client):
+    """Полный набор окон — одна кнопка создания на волну."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+    _add_interval(client, draft_id, 2, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "Найдено" not in response.text
+    assert "Создать занятия" in response.text
+    assert 'x-data="windowCatalog(2, true)"' in response.text
+
+
+def test_catalog_marks_red_zone_next_to_lesson(
+    owner, client, student_factory, lesson_factory
+):
+    """Край окна, примыкающий к уроку, получает подсказку красной зоны."""
+    from datetime import datetime, time
+
+    from app.common.services.tutor_time import today_local, to_utc
+    from app.scheduling.services.availability import horizon_days
+    from app.tutor.models.tutor import Tutor
+
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "19:00", "20:00")
+    student_id = student_factory(tutor_id=owner)
+    with SessionLocal() as db:
+        tutor = db.get(Tutor, owner)
+        monday = next(day for day in horizon_days(today_local(tutor)) if day.weekday() == 0)
+        starts_at = to_utc(datetime.combine(monday, time(18, 0)), tutor)
+    lesson_factory(student_id=student_id, starts_at=starts_at, duration_min=60)
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert "У края окна соседнее занятие" in response.text
+    assert 'data-red-lead="15"' in response.text
+

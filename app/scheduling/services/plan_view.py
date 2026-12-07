@@ -15,8 +15,13 @@ from sqlalchemy.orm import Session
 from app.scheduling.models.schedule_draft import ScheduleDraft
 from app.scheduling.services import presentation
 from app.scheduling.services.plan_next_group import MAX_ELIGIBLE
-from app.scheduling.services.split_data import SplitSnapshot, split_snapshot
+from app.scheduling.services.split_data import (
+    SplitSnapshot,
+    intersect_free_for,
+    split_snapshot,
+)
 from app.scheduling.services.split_plan import LIMIT_FEW
+from app.scheduling.services.window_catalog import QUANTUM_MIN, build_catalog
 from app.scheduling.services.window_lessons import next_group_name
 
 # Подпись горизонта: она объясняет, какие недели проверены.
@@ -109,6 +114,96 @@ def _shortfall(slots, draft: ScheduleDraft) -> str | None:
     return None
 
 
+def _catalog_rows(rows, draft: ScheduleDraft) -> list[dict]:
+    """Строки каталога для шаблона: подписи, границы ползунка и зоны.
+
+    Вёрстка не считает проценты и не форматирует время сама: подписи и
+    доли красной зоны приходят готовыми (правило «шаблон не форматирует
+    бизнес-данные»). Доли считаются от хода ползунка, а не от окна: ползунок
+    покрывает только позиции занятия, и красная зона видна ровно там, где
+    она накладывается на них.
+    """
+    duration = draft.duration_min
+    prepared: list[dict] = []
+    for row in rows:
+        span = row.last_start_min - row.first_start_min
+        lead_end = min(row.first_start_min + row.red_lead_min, row.last_start_min)
+        tail_start = max(
+            row.window_end_min - row.red_tail_min - duration,
+            row.first_start_min,
+        )
+        prepared.append(
+            {
+                "weekday": row.weekday,
+                "date": row.date,
+                "value": f"{row.weekday}:{row.first_start_min}",
+                "weekday_label": presentation.weekday_label(row.weekday),
+                "label": presentation.catalog_slot_label(
+                    row.weekday, row.first_start_min, duration
+                ),
+                "window_note": presentation.catalog_window_note(row, duration),
+                "neighbor_note": presentation.neighbor_note(row),
+                "window_start": row.window_start_min,
+                "window_end": row.window_end_min,
+                "first": row.first_start_min,
+                "last": row.last_start_min,
+                "duration": duration,
+                "has_range": span > 0,
+                "red_lead": row.red_lead_min,
+                "red_tail": row.red_tail_min,
+                "red_lead_pct": (
+                    round((lead_end - row.first_start_min) * 100 / span, 2)
+                    if span > 0
+                    else 0
+                ),
+                "red_tail_pct": (
+                    round((row.last_start_min - tail_start) * 100 / span, 2)
+                    if span > 0
+                    else 0
+                ),
+            }
+        )
+    return prepared
+
+
+def _catalog(snapshot: SplitSnapshot, member_ids, draft: ScheduleDraft):
+    """Строки каталога окон для состава `member_ids`.
+
+    Каталог строится по пересечению свободных окон состава — тому же, что
+    у движка подбора, — и по занятости репетитора. Правило «окно →
+    допустимые позиции» одно на рендер и POST (TOCRM-79).
+    """
+    free = intersect_free_for(snapshot.free_by_member_by_date, member_ids)
+    rows = build_catalog(free, snapshot.busy_by_date, draft.duration_min)
+    return _catalog_rows(rows, draft)
+
+
+def _catalog_context(
+    rows, draft: ScheduleDraft, *, prefix: str = "windows"
+) -> dict:
+    """Контекст каталога: строки, лимит флагов и признак неполного набора.
+
+    `*_catalog_incomplete` — окон меньше, чем занятий в неделю: такой набор
+    не набрать ни при каком числе флагов, и кнопка создания остаётся
+    недоступной (решение D10 design'а). Префикс разделяет каталог
+    подгруппы и каталог одиночного плана в состоянии `split-partial`.
+    """
+    limit = draft.lessons_per_week
+    incomplete = len(rows) < limit
+    return {
+        f"{prefix}_catalog": list(rows),
+        f"{prefix}_catalog_limit": limit,
+        f"{prefix}_catalog_incomplete": incomplete,
+        f"{prefix}_catalog_shortfall": _shortfall(rows, draft),
+        f"{prefix}_catalog_duration": draft.duration_min,
+        f"{prefix}_catalog_step": QUANTUM_MIN,
+        f"{prefix}_catalog_enabled": bool(rows) and not incomplete,
+        f"{prefix}_catalog_has_neighbor": any(
+            row["neighbor_note"] for row in rows
+        ),
+    }
+
+
 def _coverage(snapshot: SplitSnapshot, member_ids) -> str | None:
     if len(member_ids) == snapshot.total_members:
         return None
@@ -127,18 +222,24 @@ def _group_context(
     with_remaining: bool,
     with_excluded: bool,
 ) -> dict:
-    """Общий контекст карточки «Предлагаемая группа» и предпросмотров."""
+    """Общий контекст карточки «Предлагаемая группа» и предпросмотров.
+
+    Слоты движка здесь не показываются: тело карточки — каталог окон
+    подгруппы (TOCRM-79). Полнота недели считается по числу строк
+    каталога, а не по набору движка: человек выбирает любые N окон.
+    """
+    rows = _catalog(snapshot, plan.member_ids, draft)
+    incomplete = len(rows) < draft.lessons_per_week
     return {
         "windows_group_member_ids": list(plan.member_ids),
         "windows_group_members": _names(snapshot, plan.member_ids),
-        "windows_group_slots": list(plan.slots),
-        "windows_group_shortfall": _shortfall(plan.slots, draft),
+        "windows_group_shortfall": _shortfall(rows, draft),
         "windows_group_coverage": _coverage(snapshot, plan.member_ids),
         "windows_group_name": (
             next_group_name(db, draft) if with_name else None
         ),
         "windows_group_can_create": bool(
-            with_name and plan.member_ids and plan.full_week
+            with_name and plan.member_ids and not incomplete
         ),
         "windows_group_excluded": (
             _excluded_rows(snapshot, plan) if with_excluded else []
@@ -151,6 +252,7 @@ def _group_context(
             if with_remaining and plan.remaining
             else None
         ),
+        **_catalog_context(rows, draft),
     }
 
 
@@ -286,24 +388,26 @@ def windows_context(
         )
         return context
 
-    single_slots = snapshot.single_slots
-    single_full = len(single_slots) == draft.lessons_per_week
-    single_partial = bool(single_slots) and not single_full
+    single_rows = _catalog(snapshot, list(snapshot.member_names), draft)
+    single_full = len(single_rows) >= draft.lessons_per_week
+    single_partial = bool(single_rows) and not single_full
 
     # Полный одиночный план при составе ≤ max важнее разбиения.
     if total <= draft.max_members and single_full:
         context.update(
             {
                 "windows_state": STATE_SINGLE,
-                "windows_slots": list(single_slots),
                 "windows_horizon": HORIZON_LABEL,
-                "windows_shortfall": None,
                 "windows_can_create": True,
+                **_catalog_context(single_rows, draft),
             }
         )
         return context
 
-    if plan.full_week and plan.member_ids and not plan.limit_reason:
+    group_rows = _catalog(snapshot, plan.member_ids, draft)
+    group_full = len(group_rows) >= draft.lessons_per_week
+
+    if group_full and plan.member_ids and not plan.limit_reason:
         context.update(
             {
                 "windows_state": STATE_SPLIT,
@@ -362,6 +466,7 @@ def windows_context(
         return context
 
     # Частичный план: лучшая подгруппа равна всему составу или меньше него.
+    # Окон меньше недельного набора, поэтому кнопки создания нет (D10).
     if (
         total <= draft.max_members
         and len(plan.member_ids) == total
@@ -370,11 +475,10 @@ def windows_context(
         context.update(
             {
                 "windows_state": STATE_SINGLE_PARTIAL,
-                "windows_slots": list(plan.slots),
                 "windows_horizon": HORIZON_LABEL,
-                "windows_shortfall": _shortfall(plan.slots, draft),
-                "windows_can_create": True,
+                "windows_can_create": False,
                 "windows_single_excluded": _stage_excluded_rows(snapshot),
+                **_catalog_context(single_rows, draft),
             }
         )
         return context
@@ -402,13 +506,12 @@ def windows_context(
         )
     elif single_partial:
         # Частичный одиночный план по всему составу допустим: показываем
-        # его с кнопками, а список «Не вошли» — только под ним.
+        # его каталог под предпросмотром подгруппы, а список «Не вошли» —
+        # под ним. Кнопка недоступна: окон меньше, чем занятий в неделю.
         context.update(
             {
-                "windows_single_slots": list(single_slots),
-                "windows_single_shortfall": _shortfall(single_slots, draft),
-                "windows_single_can_create": True,
                 "windows_single_excluded": _stage_excluded_rows(snapshot),
+                **_catalog_context(single_rows, draft, prefix="windows_single"),
             }
         )
     return context

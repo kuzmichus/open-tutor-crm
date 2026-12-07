@@ -70,6 +70,11 @@ class SplitSnapshot:
     single_slots: tuple[PlannedWindow, ...]
     templates_by_member: dict[str, TemplateByDay]
     free_by_member_by_date: dict[str, FreeByDate]
+    # Занятость уроков репетитора по датам горизонта. Свободные окна её уже
+    # не содержат, но каталог окон отличает касание урока от края рабочего
+    # дня только по ней: красная зона ставится там, где окно примыкает
+    # именно к занятию.
+    busy_by_date: dict[date, list[tuple[int, int]]]
 
 
 def intersect_free_for(
@@ -156,6 +161,7 @@ def split_snapshot(db: Session, draft: ScheduleDraft) -> SplitSnapshot:
                 single_slots=(),
                 templates_by_member={},
                 free_by_member_by_date={},
+                busy_by_date={},
             )
         settings = get_settings(db, draft.tutor_id)
         rows = list_members(db, draft.id)
@@ -284,4 +290,5 @@ def split_snapshot(db: Session, draft: ScheduleDraft) -> SplitSnapshot:
         single_slots=single_slots,
         templates_by_member=templates_by_member,
         free_by_member_by_date=free_by_member_by_date,
+        busy_by_date=busy,
     )
