@@ -3810,6 +3810,12 @@
     color: var(--warning-fg);
   }
 
+  /* Со скриптами сообщение о соседе есть только внутри красной зоны:
+     пустой абзац не должен оставлять отступ. */
+  .schedule-catalog__neighbor:empty {
+    display: none;
+  }
+
   .schedule-catalog__actions {
     display: flex;
     flex-wrap: wrap;

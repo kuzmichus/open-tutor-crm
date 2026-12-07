@@ -124,6 +124,52 @@ def test_scheduling_page_loads_its_script(owner, client):
     assert script_pos < alpine_pos
 
 
+def test_catalog_checkboxes_work_without_scripts(
+    owner, client, student_factory
+):
+    """Без JS каждая строка каталога — флажок с позицией по умолчанию.
+
+    Форма каталога — обычный POST: значение `slot` уже стоит в разметке,
+    поэтому отметка N флажков отправляет N слотов без всяких скриптов.
+    """
+    _create_draft(
+        client, name="Каталог без JS", min_members="1", lessons_per_week="2"
+    )
+    from app.database import SessionLocal
+    from app.scheduling.models.schedule_draft import ScheduleDraft
+    from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
+
+    student_id = student_factory(tutor_id=owner)
+    with SessionLocal() as db:
+        draft_id = (
+            db.query(ScheduleDraft).filter_by(name="Каталог без JS").one().id
+        )
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
+    for weekday in (0, 2):
+        client.post(
+            f"/tutor/schedules/{draft_id}/members/{member_id}/intervals",
+            data={"weekday": str(weekday), "start": "18:00", "end": "19:00"},
+            headers={"HX-Request": "true"},
+        )
+
+    page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
+
+    assert f'action="/tutor/schedules/{draft_id}/create-lessons"' in page
+    assert 'name="slot" value="0:1080"' in page
+    assert 'name="slot" value="2:1080"' in page
+    # Подписи строк — время занятия, а не «сырые» минуты.
+    assert "Пн, 18:00–19:00" in page
+    assert "Ср, 18:00–19:00" in page
+
+
 # --------------------------------------------------------------------------
 # Карточки списка и партиал сетки
 # --------------------------------------------------------------------------

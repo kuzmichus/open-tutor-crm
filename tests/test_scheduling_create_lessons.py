@@ -118,12 +118,11 @@ def _counts(draft_id):
         }
 
 
-def _window_from_page(page: str) -> tuple[int, int]:
-    """weekday и start_min из POST-формы кнопки «Создать занятия»."""
-    weekday = re.search(r'name="weekday" value="(\d+)"', page)
-    start_min = re.search(r'name="start_min" value="(\d+)"', page)
-    assert weekday is not None and start_min is not None, "кнопки создания нет"
-    return int(weekday.group(1)), int(start_min.group(1))
+def _slots_from_page(page: str) -> list[tuple[int, int]]:
+    """Слоты `weekday:start_min` из флажков каталога окон."""
+    raw = re.findall(r'name="slot" value="(\d+):(\d+)"', page)
+    assert raw, "кнопки создания нет"
+    return [(int(weekday), int(start)) for weekday, start in raw]
 
 
 def _starts_at_value(page: str) -> str:
@@ -147,10 +146,11 @@ def _only_group_id() -> str:
         return groups[0].id
 
 
-def _create_lessons(client, draft_id, weekday, start_min):
+def _create_lessons(client, draft_id, slots):
+    """POST каталога: набор `slot` на всю волну."""
     return client.post(
         f"/tutor/schedules/{draft_id}/create-lessons",
-        data={"weekday": str(weekday), "start_min": str(start_min)},
+        data={"slot": [f"{weekday}:{start}" for weekday, start in slots]},
         follow_redirects=False,
     )
 
@@ -197,7 +197,8 @@ def test_window_card_has_create_button(owner, client, student_factory):
     assert (
         f'action="/tutor/schedules/{draft_id}/create-lessons"' in page
     )
-    weekday, start_min = _window_from_page(page)
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
     assert weekday == 0
     assert start_min == 1080
 
@@ -218,16 +219,16 @@ def test_full_flow_creates_group_and_series(owner, client, student_factory):
     draft_id = _draft(owner, [first, second], name="Осень")
 
     windows_page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(windows_page)
+    slots = _slots_from_page(windows_page)
+    weekday, start_min = slots[0]
 
-    response = _create_lessons(client, draft_id, weekday, start_min)
+    response = _create_lessons(client, draft_id, slots)
 
     assert response.status_code == 303
     location = response.headers["location"]
     assert location.startswith("/tutor/lessons/new?")
     assert f"draft_id={draft_id}" in location
-    assert f"weekday={weekday}" in location
-    assert f"start_min={start_min}" in location
+    assert "slot=0%3A1080" in location
 
     # Группа создана сразу, с автоименем и всем составом черновика.
     with SessionLocal() as db:
@@ -302,8 +303,9 @@ def test_refusal_keeps_group_and_draft(owner, client, student_factory):
     draft_id = _draft(owner, [student])
 
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    response = _create_lessons(client, draft_id, weekday, start_min)
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    response = _create_lessons(client, draft_id, slots)
     assert response.status_code == 303
 
     counts = _counts(draft_id)
@@ -321,9 +323,10 @@ def test_repeated_clicks_create_new_groups(owner, client, student_factory):
     draft_id = _draft(owner, [student])
 
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    _create_lessons(client, draft_id, weekday, start_min)
-    _create_lessons(client, draft_id, weekday, start_min)
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    _create_lessons(client, draft_id, slots)
+    _create_lessons(client, draft_id, slots)
 
     with SessionLocal() as db:
         names = [group.name for group in db.query(Group).all()]
@@ -335,8 +338,9 @@ def test_single_lesson_keeps_draft_members(owner, client, student_factory):
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -371,10 +375,16 @@ def test_single_lesson_keeps_draft_members(owner, client, student_factory):
 def test_incomplete_series_keeps_members(owner, client, student_factory):
     """Нужно 2 занятия в неделю, сохранён один слот — состав остаётся."""
     student = student_factory(tutor_id=owner)
-    draft_id = _draft(owner, [student], lessons_per_week=2)
+    draft_id = _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 1080, 1140), (2, 1080, 1140)),
+    )
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -396,16 +406,22 @@ def test_incomplete_series_keeps_members(owner, client, student_factory):
     counts = _counts(draft_id)
     assert counts["series"] == 1
     assert counts["members"] == 1
-    assert counts["intervals"] == 1
+    assert counts["intervals"] == 2
 
 
 def test_duplicate_slots_do_not_clear_members(owner, client, student_factory):
     """Дубль одного слота — не полнота: нужно два разных дня."""
     student = student_factory(tutor_id=owner)
-    draft_id = _draft(owner, [student], lessons_per_week=2)
+    draft_id = _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 1080, 1140), (2, 1080, 1140)),
+    )
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -422,7 +438,7 @@ def test_duplicate_slots_do_not_clear_members(owner, client, student_factory):
 
     counts = _counts(draft_id)
     assert counts["members"] == 1
-    assert counts["intervals"] == 1
+    assert counts["intervals"] == 2
 
 
 def test_same_start_different_end_does_not_clear_members(
@@ -434,10 +450,16 @@ def test_same_start_different_end_does_not_clear_members(
     одно время, поэтому полнота считается по `(weekday, start_time)`.
     """
     student = student_factory(tutor_id=owner)
-    draft_id = _draft(owner, [student], lessons_per_week=2)
+    draft_id = _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 1080, 1140), (2, 1080, 1140)),
+    )
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -462,7 +484,7 @@ def test_same_start_different_end_does_not_clear_members(
     counts = _counts(draft_id)
     assert counts["series"] == 1
     assert counts["members"] == 1
-    assert counts["intervals"] == 1
+    assert counts["intervals"] == 2
 
 
 def test_changed_group_keeps_draft_members(owner, client, student_factory):
@@ -474,8 +496,9 @@ def test_changed_group_keeps_draft_members(owner, client, student_factory):
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -517,10 +540,16 @@ def test_short_series_does_not_clear_members(owner, client, student_factory):
     Полнота требует фактического занятия по каждому началу.
     """
     student = student_factory(tutor_id=owner)
-    draft_id = _draft(owner, [student], lessons_per_week=2)
+    draft_id = _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 1080, 1140), (2, 1080, 1140)),
+    )
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -551,7 +580,7 @@ def test_short_series_does_not_clear_members(owner, client, student_factory):
     assert counts["series"] == 1
     assert counts["lessons"] == 1
     assert counts["members"] == 1
-    assert counts["intervals"] == 1
+    assert counts["intervals"] == 2
 
 
 def test_long_draft_name_truncates_group_name(owner, client, student_factory):
@@ -564,9 +593,10 @@ def test_long_draft_name_truncates_group_name(owner, client, student_factory):
     draft_name = "Я" * 100
     draft_id = _draft(owner, [student], name=draft_name)
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
 
-    response = _create_lessons(client, draft_id, weekday, start_min)
+    response = _create_lessons(client, draft_id, slots)
 
     assert response.status_code == 303
     assert response.headers["location"].startswith("/tutor/lessons/new?")
@@ -582,8 +612,9 @@ def test_two_week_interval_keeps_members(owner, client, student_factory):
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -611,10 +642,16 @@ def test_two_week_interval_keeps_members(owner, client, student_factory):
 def test_full_two_slot_series_clears_members(owner, client, student_factory):
     """Два разных недельных слота при требовании двух — состав очищается."""
     student = student_factory(tutor_id=owner)
-    draft_id = _draft(owner, [student], lessons_per_week=2)
+    draft_id = _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 1080, 1140), (2, 1080, 1140)),
+    )
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -653,8 +690,9 @@ def test_validation_error_keeps_group_and_members(owner, client, student_factory
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
     form_page = client.get(location).text
@@ -688,7 +726,7 @@ def test_foreign_draft_create_lessons_is_404(
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
 
-    response = _create_lessons(client, draft_id, 0, 1080)
+    response = _create_lessons(client, draft_id, [(0, 1080)])
 
     assert response.status_code == 404
     counts = _counts(draft_id)
@@ -698,7 +736,9 @@ def test_foreign_draft_create_lessons_is_404(
 
 def test_missing_draft_create_lessons_is_404(owner, client):
     """Несуществующий черновик — тот же 404."""
-    response = _create_lessons(client, "00000000-0000-0000-0000-000000000000", 0, 1080)
+    response = _create_lessons(
+        client, "00000000-0000-0000-0000-000000000000", [(0, 1080)]
+    )
     assert response.status_code == 404
 
 
@@ -777,8 +817,9 @@ def test_start_is_nearest_future_weekday(owner, client, student_factory):
     # Вторник 10:00–11:00.
     draft_id = _draft(owner, [student], intervals=((1, 600, 660),))
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
 
@@ -799,8 +840,9 @@ def test_until_is_strict_future_quarter(owner, client, student_factory):
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
 
@@ -835,8 +877,9 @@ def test_empty_quarters_open_form_without_until(owner, client, student_factory):
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
 
@@ -908,8 +951,9 @@ def test_invalid_quarter_date_does_not_break_window_form(
     student = student_factory(tutor_id=owner)
     draft_id = _draft(owner, [student])
     page = client.get(f"/tutor/schedules/{draft_id}/windows?run=1").text
-    weekday, start_min = _window_from_page(page)
-    location = _create_lessons(client, draft_id, weekday, start_min).headers[
+    slots = _slots_from_page(page)
+    weekday, start_min = slots[0]
+    location = _create_lessons(client, draft_id, slots).headers[
         "location"
     ]
 
@@ -920,3 +964,134 @@ def test_invalid_quarter_date_does_not_break_window_form(
     until = re.search(r'id="lesson-until"[^>]*value="([^"]*)"', response.text)
     assert until is not None
     assert until.group(1) == ""
+
+
+# --------------------------------------------------------------------------
+# Каталог окон: проверка набора на сервере (TOCRM-79)
+# --------------------------------------------------------------------------
+
+
+def _draft_with_two_windows(owner, student):
+    """Черновик на 2 занятия в неделю с окнами Пн и Ср по 14:00–16:00."""
+    return _draft(
+        owner,
+        [student],
+        lessons_per_week=2,
+        intervals=((0, 840, 960), (2, 840, 960)),
+    )
+
+
+def test_catalog_accepts_moved_position_inside_window(owner, client, student_factory):
+    """Позиция, сдвинутая ползунком внутри окна, — законный набор."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student], intervals=((0, 840, 960),))
+
+    response = _create_lessons(client, draft_id, [(0, 870)])
+
+    assert response.status_code == 303
+    assert "slot=0%3A870" in response.headers["location"]
+
+
+def test_catalog_rejects_start_outside_window(owner, client, student_factory):
+    """Старт за пределами позиций окна — 303 в черновик без записи."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+
+    response = _create_lessons(client, draft_id, [(0, 1140)])
+
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/tutor/schedules/{draft_id}?run=1&split_error=changed"
+    )
+    assert _counts(draft_id)["groups"] == 0
+
+
+def test_catalog_rejects_off_grid_start(owner, client, student_factory):
+    """Старт не на пятиминутной сетке — недопустим."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+
+    response = _create_lessons(client, draft_id, [(0, 1081)])
+
+    assert response.status_code == 303
+    assert "split_error=changed" in response.headers["location"]
+    assert _counts(draft_id)["groups"] == 0
+
+
+def test_catalog_rejects_two_windows_of_one_day(owner, client, student_factory):
+    """Два окна одного дня — не два занятия: день недели не повторяется."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft_with_two_windows(owner, student)
+
+    response = _create_lessons(client, draft_id, [(0, 840), (0, 900)])
+
+    assert response.status_code == 303
+    assert "split_error=changed" in response.headers["location"]
+    assert _counts(draft_id)["groups"] == 0
+
+
+def test_catalog_accepts_two_windows_of_different_days(
+    owner, client, student_factory
+):
+    """Полный набор из окон разных дней создаёт группу и ведёт на форму."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft_with_two_windows(owner, student)
+
+    response = _create_lessons(client, draft_id, [(0, 840), (2, 840)])
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("/tutor/lessons/new?")
+    assert "slot=0%3A840" in location
+    assert "slot=2%3A840" in location
+    assert _counts(draft_id)["groups"] == 1
+
+
+def test_catalog_slot_set_without_member_ids(owner, client, student_factory):
+    """Каталог всего состава шлёт только `slot`: группа из всего состава."""
+    first = student_factory(tutor_id=owner, first_name="Аня")
+    second = student_factory(tutor_id=owner, first_name="Боря")
+    draft_id = _draft(owner, [first, second])
+
+    response = _create_lessons(client, draft_id, [(0, 1080)])
+
+    assert response.status_code == 303
+    with SessionLocal() as db:
+        group = db.query(Group).one()
+        members = {
+            row.student_id
+            for row in db.query(GroupMember).filter_by(group_id=group.id).all()
+        }
+    assert members == {first, second}
+
+
+def test_legacy_weekday_form_still_creates_group(owner, client, student_factory):
+    """Страница, открытая до обновления, шлёт `weekday`/`start_min`."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/create-lessons",
+        data={"weekday": "0", "start_min": "1080"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert "weekday=0" in location
+    assert "start_min=1080" in location
+
+
+def test_mixed_forms_are_rejected(owner, client, student_factory):
+    """Смешение `slot` и `weekday`/`start_min` — мусор, 404 без записи."""
+    student = student_factory(tutor_id=owner)
+    draft_id = _draft(owner, [student])
+
+    response = client.post(
+        f"/tutor/schedules/{draft_id}/create-lessons",
+        data={"slot": "0:1080", "weekday": "0", "start_min": "1080"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 404
+    assert _counts(draft_id)["groups"] == 0

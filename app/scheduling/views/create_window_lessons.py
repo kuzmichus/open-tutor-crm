@@ -1,19 +1,20 @@
-"""POST «Создать занятия» на предложенном окне черновика (TOCRM-83/84).
+"""POST «Создать занятия» на предложенном окне черновика (TOCRM-79).
 
 Мутация — отдельным POST-действием, а не hx-get: открытие формы урока —
 обычный GET без побочных эффектов. Вьюха поддерживает два режима:
 
-- старый (TOCRM-83): без `member_ids` — группа из всего состава по одному
-  окну `weekday`/`start_min`;
-- авторазбиение (TOCRM-84): повторяющиеся `member_ids` и `slot`
-  (`weekday:start_min`) — группа из выбранной подгруппы.
+- каталог: повторяющиеся `slot` (`weekday:start_min`) и, если группа
+  собирается из подгруппы, повторяющиеся `member_ids`;
+- старый (TOCRM-83): без `slot` — одно окно `weekday`/`start_min` на весь
+  состав, для страниц, открытых до обновления.
 
-В новом режиме присланные слоты пересчитываются тем же `plan_windows` и
-сверяются с отправленными: устаревшая страница не должна создавать
-группу по окнам, которых уже нет. Расхождение — 303 обратно в черновик с
-`split_error=changed` без записи. Структурный мусор (смешение режимов,
-пустые/дублирующиеся id, битый слот, размер вне `[min, max]`) — 404, как
-и чужой черновик: ничего не создаётся.
+Каждый присланный слот проверяется тем же правилом, что рисует каталог:
+слот должен попадать в свободное окно ближайшей даты своего дня недели и
+не повторять день недели. Сверки с пересчитанным планом движка нет:
+экран показывает все окна, и любой допустимый выбор из них — законный.
+Недопустимый набор — 303 обратно в черновик с `split_error=changed` без
+записи. Структурный мусор (смешение режимов, пустые/дублирующиеся id,
+битый слот, размер вне `[min, max]`) — 404, как и чужой черновик.
 
 Ответ — 303 на `GET /tutor/lessons/new` с предзаполнением (обычная
 навигация, работает и без JS).
@@ -35,10 +36,13 @@ from app.scheduling.models.schedule_draft_interval import (
 )
 from app.scheduling.services.access import get_owned_schedule_draft
 from app.scheduling.services.drafts import member_student_ids
-from app.scheduling.services.plan_windows import plan_windows
 from app.scheduling.services.split_data import (
     intersect_free_for,
     split_snapshot,
+)
+from app.scheduling.services.window_catalog import (
+    build_catalog,
+    selection_allowed,
 )
 from app.scheduling.services.window_lessons import (
     create_group_from_draft,
@@ -82,7 +86,7 @@ def _parse_member_ids(raw_values: list[str]) -> list[str] | None:
     """Проверенные id подгруппы без дублей; None — структурная ошибка.
 
     Пустое значение, дубль или пустой список — 404: POST с `member_ids`
-    не должен молча превращаться в legacy-очистку всего состава.
+    не должен молча превращаться в создание из всего состава.
     """
     cleaned: list[str] = []
     seen: set[str] = set()
@@ -108,24 +112,23 @@ def _parse_slots(raw_values: list[str]) -> list[tuple[int, int]] | None:
     return slots or None
 
 
-def _subgroup_changed(
+def _selection_changed(
     db: Session,
     draft: ScheduleDraft,
     member_ids: list[str],
     slots: list[tuple[int, int]],
 ) -> bool:
-    """Разошёлся ли присланный набор слотов с пересчитанным планом.
+    """Недопустим ли присланный набор слотов в окнах волны.
 
-    Сверяются только множества пар `(weekday, start_min)`: экран и POST
-    используют один и тот же `plan_windows`, поэтому совпадение означает,
-    что окна ещё свободны. Состав с текущим «лучшим» предложением движка
-    не сверяется — валидный явный выбор принимается.
+    Каталог пересобирается по тем же данным, что и на экране: пересечение
+    свободных окон состава и занятость репетитора. Правило проверки —
+    `selection_allowed` (число слотов, позиция в окне дня, без повторов
+    дня недели), одно на рендер и POST.
     """
     snapshot = split_snapshot(db, draft)
     free = intersect_free_for(snapshot.free_by_member_by_date, member_ids)
-    recomputed = plan_windows(free, draft.duration_min, draft.lessons_per_week)
-    actual = {(window.weekday, window.start_min) for window in recomputed}
-    return not actual or actual != set(slots)
+    rows = build_catalog(free, snapshot.busy_by_date, draft.duration_min)
+    return not selection_allowed(rows, slots, draft.lessons_per_week)
 
 
 def _lesson_new_url(
@@ -151,14 +154,14 @@ async def create_window_lessons(
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> RedirectResponse:
-    """Создаёт группу из подгруппы (или всего состава) и ведёт на форму."""
+    """Создаёт группу по выбранным окнам каталога и ведёт на форму."""
     draft = get_owned_schedule_draft(db, draft_id, tutor_id)
 
     values = await request.form()
-    raw_member_ids = values.getlist("member_ids")
-    if not raw_member_ids:
+    raw_slots = values.getlist("slot")
+    if not raw_slots:
         return _legacy_create(draft, values, db, tutor_id)
-    return _subgroup_create(draft, raw_member_ids, values, db, tutor_id)
+    return _catalog_create(draft, values, raw_slots, db, tutor_id)
 
 
 def _legacy_create(
@@ -167,7 +170,13 @@ def _legacy_create(
     db: Session,
     tutor_id: str,
 ) -> RedirectResponse:
-    """Прежний режим TOCRM-83: группа из всего состава по одному окну."""
+    """Прежний режим TOCRM-83: группа из всего состава по одному окну.
+
+    Оставлен для страниц, открытых до обновления: каталог шлёт `slot`, а
+    старая разметка — `weekday`/`start_min`. Смешение режимов мусорное.
+    """
+    if "slot" in values:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     window = _parse_window(
         str(values.get("weekday", "")), str(values.get("start_min", ""))
     )
@@ -196,34 +205,51 @@ def _legacy_create(
     )
 
 
-def _subgroup_create(
+def _catalog_create(
     draft: ScheduleDraft,
-    raw_member_ids: list[str],
     values,
+    raw_slots: list[str],
     db: Session,
     tutor_id: str,
 ) -> RedirectResponse:
-    """Новый режим TOCRM-84: группа из выбранной подгруппы."""
+    """Каталог окон: набор `slot` для подгруппы или всего состава.
+
+    `member_ids` необязателен: каталог одиночного плана создаёт группу из
+    всего состава. Если id присланы, они должны быть из текущего состава и
+    укладываться в `[min, max]`.
+    """
     # Смешение режимов — мусор от устаревшей страницы: непонятно, какой
     # набор слотов главный. Ничего не создаём.
     if "weekday" in values or "start_min" in values:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
-    member_ids = _parse_member_ids(raw_member_ids)
-    if member_ids is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-
-    slots = _parse_slots(values.getlist("slot"))
+    slots = _parse_slots(raw_slots)
     if slots is None or len(slots) != draft.lessons_per_week:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
-    current_ids = set(member_student_ids(db, draft.id))
-    if any(student_id not in current_ids for student_id in member_ids):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    if not draft.min_members <= len(member_ids) <= draft.max_members:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    raw_member_ids = values.getlist("member_ids")
+    # Имя с номером — только у подгруппы: каталог всего состава сохраняет
+    # прежнее имя «Группа <черновик>» (совместимость TOCRM-83), а повторные
+    # клики по подгруппе не должны давать группы-тёзки.
+    subgroup_name = None
+    if raw_member_ids:
+        member_ids = _parse_member_ids(raw_member_ids)
+        if member_ids is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        current_ids = set(member_student_ids(db, draft.id))
+        if any(student_id not in current_ids for student_id in member_ids):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        if not draft.min_members <= len(member_ids) <= draft.max_members:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        subgroup_name = next_group_name(db, draft)
+    else:
+        member_ids = member_student_ids(db, draft.id)
+        if not member_ids:
+            return RedirectResponse(
+                f"/tutor/schedules/{draft.id}", status_code=303
+            )
 
-    if _subgroup_changed(db, draft, member_ids, slots):
+    if _selection_changed(db, draft, member_ids, slots):
         return RedirectResponse(
             f"/tutor/schedules/{draft.id}?run=1&split_error=changed",
             status_code=303,
@@ -234,7 +260,7 @@ def _subgroup_create(
         draft,
         tutor_id,
         student_ids=member_ids,
-        name=next_group_name(db, draft),
+        name=subgroup_name,
     )
     if group is None:
         message = " ".join(errors) or "Не удалось создать группу из черновика."
@@ -247,3 +273,4 @@ def _subgroup_create(
         _lesson_new_url(group.id, draft.id, slots, member_ids),
         status_code=303,
     )
+

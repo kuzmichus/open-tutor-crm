@@ -193,19 +193,15 @@ def _form_data(pairs):
 def _submit_window_form(client, draft_id, page):
     """Отправляет форму «Создать занятия» с текущей страницы.
 
-    Подгруппа отправляет `member_ids`/`slot`, одиночный план — старые
-    `weekday`/`start_min` (как браузер с разметки).
+    Каталог шлёт повторяющиеся `slot`; подгруппа добавляет `member_ids`.
+    Одиночный план — тот же каталог без скрытых id, поэтому `weekday` и
+    `start_min` в разметке больше нет.
     """
     member_ids, slots = _group_form(page)
-    if member_ids:
-        data = _form_data(
-            [("member_ids", value) for value in member_ids]
-            + [("slot", value) for value in slots]
-        )
-    else:
-        weekday = re.search(r'name="weekday" value="(\d+)"', page).group(1)
-        start_min = re.search(r'name="start_min" value="(\d+)"', page).group(1)
-        data = {"weekday": weekday, "start_min": start_min}
+    assert slots, "в каталоге нет флажков slot"
+    pairs = [("slot", value) for value in slots]
+    pairs.extend(("member_ids", value) for value in member_ids)
+    data = _form_data(pairs)
     return client.post(
         f"/tutor/schedules/{draft_id}/create-lessons",
         data=data,
@@ -629,7 +625,11 @@ def test_state_single_for_whole_composition(owner, client):
 
 
 def test_state_single_partial_keeps_create_button(owner, client):
-    """Неполный одиночный план по всему составу создаётся с кнопкой."""
+    """Неполный одиночный каталог: строки о неполноте есть, кнопки нет.
+
+    Набор недели из одного окна не собрать, поэтому создание недоступно
+    при любом числе флагов (D10).
+    """
     student = _students(owner, 1)[0]
     draft_id = _draft(
         owner, {student: ((0, 1080, 1140),)}, lessons_per_week=2
@@ -638,7 +638,8 @@ def test_state_single_partial_keeps_create_button(owner, client):
     page = _windows(client, draft_id).text
 
     assert "Найдено 1 из 2 занятий в неделю" in page
-    assert "Создать занятия" in page
+    assert "Создать занятия" not in page
+    assert 'x-data="windowCatalog(2, false)"' in page
 
 
 def test_state_split_shows_group_and_remaining(owner, client):
@@ -974,10 +975,10 @@ def test_three_group_cycle_clears_only_subgroup(owner, client):
     _save_series(client, location)
     assert _draft_members(draft_id) == set(friday)
 
-    # Итерация 3: одиночный остаток — одиночный план и старый режим POST.
+    # Итерация 3: одиночный остаток — каталог всего состава без подгруппы.
     page = _windows(client, draft_id).text
     assert "Предлагаемая группа" not in page
-    assert 'name="weekday" value="4"' in page
+    assert 'name="slot" value="4:1080"' in page
     location = _submit_window_form(client, draft_id, page).headers["location"]
     response = _save_series(client, location)
     assert response.status_code == 303
