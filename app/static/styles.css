@@ -3768,14 +3768,17 @@
     color: var(--muted-foreground);
   }
 
-  /* Дорожка ползунка: декоративная подложка под нативным range. Красные
-     отрезки — доли хода, занятые 15-минутной зоной соседнего занятия;
-     они приходят инлайновыми `--red-lead`/`--red-tail` от сервера. */
+  /* Ползунок окна: дорожка покрывает всё окно, сам range — только диапазон
+     позиций занятия, а бегунок — полоска длиной в занятие. Доли приходят
+     инлайновыми переменными от сервера: `--input-lead`/`--input-span` —
+     положение и длина ползунка в окне, `--bar` — длина бегунка в долях
+     ползунка (при таком совпадении нативный range сам ставит полоску ровно
+     во время занятия), `--red-lead`/`--red-tail` — красные 15-минутные зоны
+     у соседних занятий. */
   .schedule-catalog__slider {
     position: relative;
-    display: flex;
-    align-items: center;
-    min-height: 1.5rem;
+    display: block;
+    min-height: 1.75rem;
   }
 
   .schedule-catalog__track {
@@ -3797,12 +3800,83 @@
   }
 
   .schedule-catalog__range {
-    position: relative;
-    z-index: 1;
-    width: 100%;
+    position: absolute;
+    left: var(--input-lead, 0%);
+    top: 0;
+    width: var(--input-span, 100%);
+    height: 100%;
     margin: 0;
-    accent-color: var(--brand);
+    padding: 0;
     background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  /* Свой бегунок вместо нативного кружка: полоска длиной занятия, чтобы
+     было видно, какую часть окна занимает урок. */
+  .schedule-catalog__range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .schedule-catalog__range::-webkit-slider-thumb {
+    width: var(--bar, 20%);
+    min-width: 10px;
+    height: 16px;
+    margin-top: -5px;
+    border: 2px solid var(--brand);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--brand) 32%, transparent);
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .schedule-catalog__range::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: transparent;
+  }
+
+  .schedule-catalog__range::-moz-range-thumb {
+    width: var(--bar, 20%);
+    min-width: 10px;
+    height: 16px;
+    border: 2px solid var(--brand);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--brand) 32%, transparent);
+  }
+
+  .schedule-catalog__range:disabled {
+    cursor: default;
+  }
+
+  .schedule-catalog__range:focus-visible {
+    outline: none;
+  }
+
+  .schedule-catalog__range:focus-visible::-webkit-slider-thumb {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  .schedule-catalog__range:disabled::-webkit-slider-thumb {
+    border-color: var(--border);
+    background: color-mix(in srgb, var(--muted-foreground) 18%, transparent);
+  }
+
+  /* Окно равно занятию: ползунка нет, но отрезок занятия занимает всё окно. */
+  .schedule-catalog__bar {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    width: 100%;
+    height: 16px;
+    transform: translateY(-50%);
+    border: 2px solid var(--brand);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--brand) 32%, transparent);
   }
 
   .schedule-catalog__neighbor {

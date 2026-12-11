@@ -60,10 +60,12 @@
                 {% endif %}
             </div>
             {% if row.has_range %}
-            {# Ползунок покрывает позиции занятия; красные отрезки — доли
-               хода, которые занимает 15-минутная зона соседа. #}
+            {# Дорожка покрывает всё окно, а сам ползунок — только диапазон
+               позиций занятия. Бегунок — полоска длиной `длительность`, её
+               край едет по позициям: занятие видно отрезком окна, а не
+               точкой. Все доли в процентах окна приходят от сервера. #}
             <div class="schedule-catalog__slider"
-                 style="--red-lead: {{ row.red_lead_pct }}%; --red-tail: {{ row.red_tail_pct }}%">
+                 style="--input-lead: {{ row.input_lead_pct }}%; --input-span: {{ row.input_span_pct }}%; --bar: {{ row.bar_pct }}%; --red-lead: {{ row.red_lead_pct }}%; --red-tail: {{ row.red_tail_pct }}%">
                 <span class="schedule-catalog__track" aria-hidden="true"></span>
                 <input class="schedule-catalog__range" type="range"
                        min="{{ row.first }}" max="{{ row.last }}" step="{{ step }}"
@@ -72,6 +74,14 @@
                        x-bind:value="position($el.closest('.schedule-catalog__row'))"
                        x-bind:disabled="isDisabled($el.closest('.schedule-catalog__row'))"
                        @input="move($el.closest('.schedule-catalog__row'), $event.target.value)">
+            </div>
+            {% else %}
+            {# Окно равно занятию: двигать нечего, но отрезок окна всё равно
+               показываем — иначе строка читалась бы иначе, чем соседние. #}
+            <div class="schedule-catalog__slider"
+                 style="--red-lead: {{ row.red_lead_pct }}%; --red-tail: {{ row.red_tail_pct }}%">
+                <span class="schedule-catalog__track" aria-hidden="true"></span>
+                <span class="schedule-catalog__bar" aria-hidden="true"></span>
             </div>
             {% endif %}
             {% if row.neighbor_note %}

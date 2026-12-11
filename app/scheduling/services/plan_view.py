@@ -117,21 +117,25 @@ def _shortfall(slots, draft: ScheduleDraft) -> str | None:
 def _catalog_rows(rows, draft: ScheduleDraft) -> list[dict]:
     """Строки каталога для шаблона: подписи, границы ползунка и зоны.
 
-    Вёрстка не считает проценты и не форматирует время сама: подписи и
-    доли красной зоны приходят готовыми (правило «шаблон не форматирует
-    бизнес-данные»). Доли считаются от хода ползунка, а не от окна: ползунок
-    покрывает только позиции занятия, и красная зона видна ровно там, где
-    она накладывается на них.
+    Вёрстка не считает проценты и не форматирует время сама: подписи, длина
+    полоски занятия и доли красной зоны приходят готовыми (правило «шаблон
+    не форматирует бизнес-данные»). Дорожка ползунка покрывает всё окно, а
+    полоска занятия — его долю `duration / окно`, поэтому занятие читается
+    как отрезок окна, а не точка. Красные зоны считаются от окна: это его
+    первые и последние 15 минут.
     """
     duration = draft.duration_min
     prepared: list[dict] = []
     for row in rows:
         span = row.last_start_min - row.first_start_min
-        lead_end = min(row.first_start_min + row.red_lead_min, row.last_start_min)
-        tail_start = max(
-            row.window_end_min - row.red_tail_min - duration,
-            row.first_start_min,
-        )
+        window_len = row.window_end_min - row.window_start_min
+        # Дорожка — всё окно; сам ползунок (и его бегунок-полоска) занимают
+        # диапазон `[первая позиция, последняя + длительность]`: при таком
+        # совпадении бегунка с диапазоном нативный range ставит полоску ровно
+        # во время занятия, без пересчётов в JS. Поэтому ширина полоски —
+        # длительность в долях диапазона ползунка, а не окна.
+        input_lead = row.first_start_min - row.window_start_min
+        input_len = row.last_start_min + duration - row.first_start_min
         prepared.append(
             {
                 "weekday": row.weekday,
@@ -149,16 +153,19 @@ def _catalog_rows(rows, draft: ScheduleDraft) -> list[dict]:
                 "last": row.last_start_min,
                 "duration": duration,
                 "has_range": span > 0,
+                "bar_pct": round(duration * 100 / input_len, 2),
+                "input_lead_pct": round(input_lead * 100 / window_len, 2),
+                "input_span_pct": round(input_len * 100 / window_len, 2),
                 "red_lead": row.red_lead_min,
                 "red_tail": row.red_tail_min,
                 "red_lead_pct": (
-                    round((lead_end - row.first_start_min) * 100 / span, 2)
-                    if span > 0
+                    round(row.red_lead_min * 100 / window_len, 2)
+                    if window_len > 0
                     else 0
                 ),
                 "red_tail_pct": (
-                    round((row.last_start_min - tail_start) * 100 / span, 2)
-                    if span > 0
+                    round(row.red_tail_min * 100 / window_len, 2)
+                    if window_len > 0
                     else 0
                 ),
             }

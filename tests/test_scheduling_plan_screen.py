@@ -468,6 +468,37 @@ def test_wide_window_shows_window_note(owner, client):
     assert 'min="840" max="900" step="5"' in response.text
 
 
+def test_slider_bar_is_proportional_to_window(owner, client):
+    """Бегунок ползунка — полоска длиной занятия, а не точка.
+
+    Дорожка покрывает окно целиком, ползунок — диапазон допустимых стартов,
+    бегунок — долю окна, которую займёт занятие: 60 минут из окна
+    14:00–16:00 дают половину ширины ползунка.
+    """
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "14:00", "16:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    # Окно 120 минут, занятие 60 — бегунок занимает 50% ползунка.
+    assert "--bar: 50.0%" in response.text
+
+
+def test_fixed_window_row_has_no_slider(owner, client):
+    """Окно равно занятию: ползунка нет, но отрезок окна виден."""
+    draft_id = _create_draft(client)
+    _add_interval(client, draft_id, 0, "18:00", "19:00")
+
+    response = client.get(
+        f"/tutor/schedules/{draft_id}/windows", params={"run": "1"}
+    )
+
+    assert 'type="range"' not in response.text
+    assert "schedule-catalog__bar" in response.text
+
+
 def test_incomplete_catalog_hides_create_button(owner, client):
     """Окон меньше занятий в неделю — кнопки создания нет ни при каких флагах."""
     draft_id = _create_draft(client)
