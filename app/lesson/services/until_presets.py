@@ -23,13 +23,16 @@ from app.tutor.services.settings import get_settings
 _QUARTER_ORDINALS = ("I", "II", "III", "IV")
 
 
-def _nearest_future(today: date, month_day: str) -> date | None:
+def _nearest_future(today: date, month_day: str | None) -> date | None:
     """Ближайшая будущая дата дня «ММ-ДД»: в этом году или в следующем.
 
     Дата, совпадающая с сегодняшним днём, остаётся как есть: «до конца
-    четверти» в её последний день ещё имеет смысл. Разобрать «ММ-ДД»
-    нельзя (нарушен формат в БД) — пресет пропускается, а не ломает форму.
+    четверти» в её последний день ещё имеет смысл. Четверть не заполнена
+    (None) или «ММ-ДД» не разбирается (нарушен формат в БД) — пресет
+    пропускается, а не ломает форму.
     """
+    if not month_day:
+        return None
     try:
         month, day = (int(part) for part in month_day.split("-"))
         candidate = date(today.year, month, day)
@@ -69,3 +72,43 @@ def until_presets(db: Session, tutor) -> list[dict]:
             }
         )
     return presets
+
+
+def nearest_strict_future_quarter(db: Session, tutor) -> str | None:
+    """Ближайшая **строго** будущая четверть: дата окончания или None.
+
+    Для предзаполнения серии из окна (TOCRM-83), а не для чипов: у чипа
+    «до конца четверти» в её последний день смысл есть, а серия,
+    начинающаяся в этот же день, датой окончания, равной дате первого
+    занятия, ограничена впритык — берём следующее вхождение дня «ММ-ДД».
+    Настройки не заполнены (все поля пустые) — None: поле «Дата
+    окончания» остаётся пустым, сохранение блокирует штатная валидация.
+    """
+    settings = get_settings(db, tutor.id)
+    today = to_local(utcnow(), tutor).date()
+
+    candidates: list[date] = []
+    for field in QUARTER_FIELDS:
+        raw = getattr(settings, field)
+        if not raw:
+            continue
+        try:
+            month, day = (int(part) for part in raw.split("-"))
+        except (TypeError, ValueError):
+            continue
+        # Дата может не существовать в текущем году: 29 февраля в
+        # невисокосный год или 31 апреля (форма проверяет только формат
+        # «ММ-ДД», а не календарь). Такую настройку безопасно пропускаем,
+        # иначе переход из окна падал бы с 500 вместо открытия формы.
+        try:
+            candidate = date(today.year, month, day)
+        except ValueError:
+            continue
+        if candidate <= today:
+            try:
+                candidate = date(today.year + 1, month, day)
+            except ValueError:
+                continue
+        candidates.append(candidate)
+
+    return min(candidates).isoformat() if candidates else None

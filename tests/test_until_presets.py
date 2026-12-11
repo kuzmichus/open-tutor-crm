@@ -7,11 +7,15 @@
 создания урока.
 """
 
+import calendar
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 from app.database import SessionLocal
-from app.lesson.services.until_presets import until_presets
+from app.lesson.services.until_presets import (
+    nearest_strict_future_quarter,
+    until_presets,
+)
 from app.tutor.services.settings import save_settings
 
 PASSWORD = "Секретный-Пароль-1"
@@ -78,7 +82,6 @@ def test_passed_quarter_moves_to_next_year(tutor_factory):
 
 def test_broken_quarter_value_is_skipped(tutor_factory):
     """Кривое значение в БД не ломает форму: такой пресет пропускается.
-
     Валидация формы календаря не пускает «ММ-ДД» вне формата, но строка
     могла появиться до введения валидации — страница не должна падать.
     """
@@ -91,6 +94,30 @@ def test_broken_quarter_value_is_skipped(tutor_factory):
 
     assert len(presets) == 3
     assert "III" not in " ".join(preset["label"] for preset in presets)
+
+
+def test_empty_quarters_give_no_presets(tutor_factory):
+    """Все четверти очищены — чипов нет, предзаполнение пустое.
+
+    Пустая дата окончания четверти хранится как NULL (форма профиля
+    позволяет очистить все четыре поля), поэтому пресетов «До конца
+    N четв.» быть не должно, а серия создаётся без даты окончания.
+    """
+    tutor_id = tutor_factory(email="until-presets-empty@example.com")
+    empty = {
+        "quarter1_end": None,
+        "quarter2_end": None,
+        "quarter3_end": None,
+        "quarter4_end": None,
+    }
+    with SessionLocal() as db:
+        save_settings(db, tutor_id, empty)
+        tutor = SimpleNamespace(id=tutor_id, timezone="UTC")
+        presets = until_presets(db, tutor)
+        value = nearest_strict_future_quarter(db, tutor)
+
+    assert presets == []
+    assert value is None
 
 
 def test_create_form_shows_presets_from_saved_settings(client, tutor_factory):
@@ -108,3 +135,31 @@ def test_create_form_shows_presets_from_saved_settings(client, tutor_factory):
     assert f"setUntil('{_expected_value('01-15')}')" in page
     assert f"setUntil('{_expected_value('10-25')}')" in page
     assert "До конца II четв." in page
+
+
+def test_nonexistent_quarter_date_is_skipped(tutor_factory):
+    """Несуществующая дата четверти не роняет предзаполнение из окна.
+
+    «02-29» в невисокосном году и «04-31» проходят проверку формата
+    «ММ-ДД», но такой даты в календаре нет: сервис обязан пропустить
+    настройку, а не бросить ValueError при открытии формы урока.
+    """
+    tutor_id = tutor_factory(email="until-presets-nonexistent@example.com")
+    today = datetime.now(UTC).date()
+    invalid = "02-30" if calendar.isleap(today.year) else "02-29"
+    with SessionLocal() as db:
+        save_settings(
+            db,
+            tutor_id,
+            {
+                "quarter1_end": invalid,
+                "quarter2_end": invalid,
+                "quarter3_end": invalid,
+                "quarter4_end": invalid,
+            },
+        )
+        value = nearest_strict_future_quarter(
+            db, SimpleNamespace(id=tutor_id, timezone="UTC")
+        )
+
+    assert value is None

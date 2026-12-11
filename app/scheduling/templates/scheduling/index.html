@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Составление расписания — Open Tutor CRM{% endblock %}
+
+{# Клиентское состояние пикера учеников (Alpine.data `schedulingPicker`)
+   живёт в scheduling.js: поле приклеено к мгновенному POST добавления.
+   Скрипт подключается только на страницах модуля и до alpine.min.js. #}
+{% block head %}
+    <script src="/static/scheduling.js" defer></script>
+{% endblock %}
+
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <!-- Мобильная шапка -->
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            {% include "_notice_banner.html" %}
+            <div class="page-header page-header--row">
+                <div>
+                    <h1>Составление расписания</h1>
+                    <p>Черновики подбора окон для групповых занятий</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    {# Ссылка, а не кнопка: без JS hx-get не сработает, а
+                       переход по href откроет полноценную страницу формы. #}
+                    <a class="btn btn--primary"
+                       href="/tutor/schedules/new"
+                       hx-get="/tutor/schedules/new"
+                       hx-target="#modal"
+                       hx-swap="innerHTML">
+                        <i data-lucide="plus"></i>
+                        Новый черновик
+                    </a>
+                </div>
+            </div>
+
+            {# Сетка перезапрашивается по событию `schedule-saved`: после
+               создания черновика страница не перезагружается. #}
+            <div id="schedules-grid"
+                 class="schedules-grid"
+                 hx-get="/tutor/schedules/list"
+                 hx-trigger="schedule-saved from:body"
+                 hx-swap="innerHTML">
+                {% include "scheduling/_grid.html" %}
+            </div>
+
+            <!-- Сюда htmx вставляет модалки создания и редактирования -->
+            <div id="modal"></div>
+        </div>
+    </main>
+{% endblock %}

@@ -224,19 +224,16 @@ class TutorSettings(Base):
         default=DEFAULTS["preparation_coefficient"],
     )
 
-    # Учебный год: даты окончания четвертей, строки «ММ-ДД».
-    quarter1_end: Mapped[str] = mapped_column(
-        String(5), nullable=False, default=DEFAULTS["quarter1_end"]
-    )
-    quarter2_end: Mapped[str] = mapped_column(
-        String(5), nullable=False, default=DEFAULTS["quarter2_end"]
-    )
-    quarter3_end: Mapped[str] = mapped_column(
-        String(5), nullable=False, default=DEFAULTS["quarter3_end"]
-    )
-    quarter4_end: Mapped[str] = mapped_column(
-        String(5), nullable=False, default=DEFAULTS["quarter4_end"]
-    )
+    # Учебный год: даты окончания четвертей, строки «ММ-ДД». NULL — четверть
+    # не заполнена (репетитор не ведёт учебный год): пресет не показывается,
+    # а поле «Дата окончания» серии остаётся пустым. Python-default здесь
+    # намеренно не задан: SQLAlchemy подставляет column-default и для явного
+    # None, из-за чего очистить четверть формой было бы невозможно. Новые
+    # строки получают значения из `default_values()` (settings.save_settings).
+    quarter1_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    quarter2_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    quarter3_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    quarter4_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
 
     # НПД (налог на профессиональный доход, «самозанятость»). Флаг — только
     # признак статуса: поля ставок и лимита при выключении не сбрасываются,

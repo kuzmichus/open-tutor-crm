@@ -6,9 +6,9 @@
       {% include "sidebar.html" %}
 
   Переменные:
-      active_page — ключ активного пункта (calendar, home, bookings, tasks,
-                    students, mailings, groups, lessons, finance, stats,
-                    landing, settings). По умолчанию ''.
+      active_page — ключ активного пункта (calendar, schedules, home,
+                    bookings, tasks, students, mailings, groups, lessons,
+                    finance, stats, landing, settings). По умолчанию ''.
       user_name   — имя пользователя (по умолчанию 'Сергей').
       user_role   — роль пользователя (по умолчанию 'Владелец').
 
@@ -91,8 +91,10 @@
 
         <hr class="nav-divider">
 
-        {# Группа 4 — аналитика #}
+        {# Группа 4 — уроки и составление расписания #}
         {{ nav_link('lessons', '/tutor/lessons', 'book-open', 'Уроки') }}
+        {{ nav_link('schedules', '/tutor/schedules', 'calendar-cog',
+                    'Составление расписания') }}
 
         <hr class="nav-divider">
 

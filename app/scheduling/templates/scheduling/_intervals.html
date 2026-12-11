@@ -1,0 +1,87 @@
+{# Интервалы одного участника черновика: список и добавление строкой.
+
+   Контекст: draft, member_id, member_name (из _members.html; при
+   отдельном GET его нет — подпись принадлежности опускается),
+   intervals, interval_form (weekday, start, end), interval_errors.
+
+   Блок включается под строкой участника и адресуется контейнером
+   `member-intervals-{member_id}`: добавление — POST на
+   `.../members/{member_id}/intervals`, удаление — на `.../delete`.
+   Ошибка возвращает этот же блок с сообщением и введёнными значениями.
+   Редактирования нет: изменить = удалить и добавить. #}
+<div class="schedule-intervals"
+     {% if member_name %}aria-label="Интервалы: {{ member_name }}"{% endif %}>
+    {% if member_name %}
+    <p class="schedule-intervals__owner">Интервалы: {{ member_name }}</p>
+    {% endif %}
+
+    {% for message in interval_errors %}
+    <p class="error" role="alert">{{ message }}</p>
+    {% endfor %}
+
+    {% if intervals %}
+    <ul class="schedule-list">
+        {% for interval in intervals %}
+        <li class="schedule-row">
+            <div class="schedule-row__main">
+                <span class="schedule-row__name">
+                    {{ schedule_interval_label(interval) }}
+                </span>
+            </div>
+            <form method="post"
+                  action="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals/{{ interval.id }}/delete"
+                  hx-post="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals/{{ interval.id }}/delete"
+                  hx-target="#member-intervals-{{ member_id }}"
+                  hx-swap="innerHTML">
+                <button class="btn btn--ghost btn--sm" type="submit">
+                    <i data-lucide="x"></i>
+                    Убрать
+                </button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="schedule-empty schedule-intervals__empty">
+        Интервалов пока нет — добавьте день и время.
+    </p>
+    {% endif %}
+
+    {# Без `required`: проверки — серверные, и браузерная валидация
+       останавливала бы запрос до него, оставляя человека без сообщения
+       формы. Незаполненный день/время сервер называет по имени. #}
+    <form class="schedule-interval-form"
+          method="post"
+          action="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals"
+          hx-post="/tutor/schedules/{{ draft.id }}/members/{{ member_id }}/intervals"
+          hx-target="#member-intervals-{{ member_id }}"
+          hx-swap="innerHTML"
+          novalidate>
+        <label class="schedule-interval-form__field">
+            <span class="label">День</span>
+            <select class="input input--sm" name="weekday">
+                <option value="">—</option>
+                {% for label in schedule_weekdays %}
+                <option value="{{ loop.index0 }}"
+                        {% if interval_form.weekday == loop.index0|string %}selected{% endif %}>
+                    {{ label }}
+                </option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="schedule-interval-form__field">
+            <span class="label">С</span>
+            <input class="input input--sm" type="time" name="start"
+                   value="{{ interval_form.start }}">
+        </label>
+        <label class="schedule-interval-form__field">
+            <span class="label">До</span>
+            <input class="input input--sm" type="time" name="end"
+                   value="{{ interval_form.end }}">
+        </label>
+        <button class="btn btn--outline btn--sm" type="submit">
+            <i data-lucide="plus"></i>
+            Добавить
+        </button>
+    </form>
+</div>

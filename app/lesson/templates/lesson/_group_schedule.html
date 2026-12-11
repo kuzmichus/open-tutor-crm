@@ -1,0 +1,70 @@
+{# Расписание группы — вкладка «Расписание» модалки управления
+   (паттерн панели занятий `_group_panel.html`, TOCRM-86).
+
+   Панель — не форма: модалка группы обёрнута в единственную `<form>`,
+   поэтому панель не содержит полей отправки. Приходит своим
+   GET-маршрутом: слот вкладки грузит её с
+   `hx-trigger="load, lesson-saved from:body"`; корень хранит `hx-get` и
+   подписку `lesson-saved` (сохранили/перенесли/удалили урок, удалили
+   серию — панель перезапрашивается), но без `load`, чтобы после
+   подмены не начался цикл повторных запросов.
+
+   Время слотов — настенное время зоны педагога, показывается как есть.
+   Клик по ближайшему занятию открывает стандартную модалку урока во
+   втором слое (`#modal-lesson`) — модалка группы со своими
+   несохранёнными полями остаётся в `#modal`.
+
+   Контекст: group, tutor, series ({interval_weeks, until_date,
+   slot_lines}), next_lesson | None. #}
+<div class="group-schedule"
+     hx-get="/tutor/groups/{{ group.id }}/schedule"
+     hx-trigger="lesson-saved from:body"
+     hx-target="this"
+     hx-swap="outerHTML">
+    <div class="group-schedule__section">
+        <h3 class="group-schedule__title">Расписание</h3>
+        {% if series %}
+        <div class="group-schedule__series">
+            {% for item in series %}
+            <div class="group-schedule__series-block">
+                <div class="group-schedule__series-head">
+                    {{ series_interval_label(item.interval_weeks) }}
+                    {% if series_interval_label(item.interval_weeks) and item.until_date %} · {% endif %}
+                    {{ series_until_label(item.until_date) }}
+                </div>
+                <ul class="group-schedule__slots">
+                    {% for day, start, end in item.slot_lines %}
+                    <li class="group-schedule__slot">
+                        <span class="group-schedule__slot-day">{{ day }}</span>
+                        <span class="group-schedule__slot-time">{{ start }}–{{ end }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="tab-panel__empty">
+            <i data-lucide="calendar-days"></i>
+            <p>У группы пока нет расписания.</p>
+        </div>
+        {% endif %}
+    </div>
+
+    <div class="group-schedule__section">
+        <h3 class="group-schedule__title">Ближайшее занятие</h3>
+        {% if next_lesson %}
+        <button class="group-lesson" type="button"
+                hx-get="/tutor/lessons/{{ next_lesson.id }}/edit"
+                hx-target="#modal-lesson"
+                hx-swap="innerHTML">
+            <span class="group-lesson__head">
+                <span class="group-lesson__time">{{ lesson_date(next_lesson.starts_at, tutor) }} {{ lesson_time_span(next_lesson, tutor) }}</span>
+                <span class="chip chip--{{ next_lesson.status }}">{{ lesson_status_label(next_lesson.status) }}</span>
+            </span>
+        </button>
+        {% else %}
+        <p class="group-schedule__empty">—</p>
+        {% endif %}
+    </div>
+</div>

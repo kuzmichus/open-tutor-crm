@@ -1,0 +1,276 @@
+{# Секция «Предложенные окна»: каталог окон волны (TOCRM-79).
+
+   Контекст: draft, `windows_split_error` и одно взаимоисключающее
+   `windows_state`:
+   - "hint"           — до первого расчёта;
+   - "empty-draft"    — в черновике нет учеников;
+   - "below-min"      — состав меньше минимума группы;
+   - "bad-workday"    — битые границы рабочего дня;
+   - "no-intervals"   — интервалов нет;
+   - "too-many"       — пригодных больше 20;
+   - "single"         — каталог по всему составу;
+   - "single-partial" — каталог по всему составу, окон меньше недели;
+   - "split"          — каталог подгруппы с кнопкой создания;
+   - "split-limited"  — терминальный предпросмотр (few/small-week/tiny);
+   - "split-terminal" — распределять больше некого;
+   - "split-partial"  — подгруппа без полной недели, только предпросмотр.
+
+   Строка каталога — свободное окно дня недели, а не готовый слот: флажок
+   выбирает окно, ползунок двигает занятие внутри него. Значение флажка
+   по умолчанию — первая позиция окна, поэтому без скриптов форма
+   отправляет те же N слотов, что и после движения ползунка. Один шаблон
+   на два пути: партиал `/windows` и полная страница с `?run=1`. #}
+
+{# Каталог одного состава: строки, подпись неполноты и кнопка создания.
+   `member_ids` пуст — режим всего состава (без скрытых id подгруппы).
+   `can_create` — можно ли создавать серию в этом состоянии: при неполном
+   каталоге кнопки нет вовсе, потому что набор недели не набрать. #}
+{% macro catalog(draft, rows, limit, step, can_create, member_ids=None, shortfall=None) %}
+{% if rows %}
+<form class="schedule-catalog"
+      method="post"
+      action="/tutor/schedules/{{ draft.id }}/create-lessons"
+      data-neighbor-distance="{{ schedule_neighbor_distance }}"
+      data-neighbor-touch="{{ schedule_neighbor_touch }}"
+      x-data="windowCatalog({{ limit }}, {{ 'true' if can_create else 'false' }})">
+    <ul class="schedule-catalog__rows">
+        {% for row in rows %}
+        <li class="schedule-catalog__row"
+            data-weekday="{{ row.weekday }}"
+            data-first="{{ row.first }}"
+            data-last="{{ row.last }}"
+            data-window-start="{{ row.window_start }}"
+            data-window-end="{{ row.window_end }}"
+            data-duration="{{ row.duration }}"
+            data-red-lead="{{ row.red_lead }}"
+            data-red-tail="{{ row.red_tail }}">
+            <div class="schedule-catalog__head">
+                <label class="schedule-catalog__check">
+                    <input class="schedule-catalog__box" type="checkbox"
+                           name="slot" value="{{ row.value }}"
+                           x-bind:checked="isChecked($el.closest('.schedule-catalog__row'))"
+                           x-bind:value="slotValue($el.closest('.schedule-catalog__row'))"
+                           x-bind:disabled="isDisabled($el.closest('.schedule-catalog__row'))"
+                           @change="toggle($el.closest('.schedule-catalog__row'), $event.target.checked)">
+                    <span class="schedule-catalog__label"
+                          x-text="slotLabel($el.closest('.schedule-catalog__row'))">{{ row.label }}</span>
+                </label>
+                {% if row.window_note %}
+                <span class="schedule-catalog__window">{{ row.window_note }}</span>
+                {% endif %}
+            </div>
+            {% if row.has_range %}
+            {# Дорожка покрывает всё окно, а сам ползунок — только диапазон
+               позиций занятия. Бегунок — полоска длиной `длительность`, её
+               край едет по позициям: занятие видно отрезком окна, а не
+               точкой. Все доли в процентах окна приходят от сервера. #}
+            <div class="schedule-catalog__slider"
+                 style="--input-lead: {{ row.input_lead_pct }}%; --input-span: {{ row.input_span_pct }}%; --bar: {{ row.bar_pct }}%; --red-lead: {{ row.red_lead_pct }}%; --red-tail: {{ row.red_tail_pct }}%">
+                <span class="schedule-catalog__track" aria-hidden="true"></span>
+                <input class="schedule-catalog__range" type="range"
+                       min="{{ row.first }}" max="{{ row.last }}" step="{{ step }}"
+                       value="{{ row.first }}"
+                       aria-label="Позиция занятия: {{ row.label }}"
+                       x-bind:value="position($el.closest('.schedule-catalog__row'))"
+                       x-bind:disabled="isDisabled($el.closest('.schedule-catalog__row'))"
+                       @input="move($el.closest('.schedule-catalog__row'), $event.target.value)">
+            </div>
+            {% else %}
+            {# Окно равно занятию: двигать нечего, но отрезок окна всё равно
+               показываем — иначе строка читалась бы иначе, чем соседние. #}
+            <div class="schedule-catalog__slider"
+                 style="--red-lead: {{ row.red_lead_pct }}%; --red-tail: {{ row.red_tail_pct }}%">
+                <span class="schedule-catalog__track" aria-hidden="true"></span>
+                <span class="schedule-catalog__bar" aria-hidden="true"></span>
+            </div>
+            {% endif %}
+            {% if row.neighbor_note %}
+            {# Без скриптов — статичная подсказка о красной зоне; со
+               скриптами её заменяет фактический промежуток до соседа. #}
+            <p class="schedule-catalog__neighbor"
+               x-text="neighborMessage($el.closest('.schedule-catalog__row'))">{{ row.neighbor_note }}</p>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% if shortfall %}
+    <p class="schedule-plan__note">{{ shortfall }}</p>
+    {% endif %}
+    {% if can_create %}
+    {# Обычная POST-форма: создание группы — мутация, hx-get для неё не
+       используется. Без JS кнопка доступна всегда (набор проверит
+       сервер), с JS — ровно при N отмеченных флажках. #}
+    <div class="schedule-catalog__actions">
+        {% for student_id in member_ids or [] %}
+        <input type="hidden" name="member_ids" value="{{ student_id }}">
+        {% endfor %}
+        <button class="btn btn--outline btn--sm" type="submit"
+                x-bind:disabled="!canCreate()">
+            <i data-lucide="calendar-plus"></i>
+            Создать занятия
+        </button>
+    </div>
+    {% endif %}
+</form>
+{% endif %}
+{% endmacro %}
+
+{# Список «Не вошли»: имя и причина исключения. #}
+{% macro excluded_list(rows) %}
+{% if rows %}
+<div class="schedule-split__excluded">
+    <p class="schedule-split__note">Не вошли в группу:</p>
+    <ul class="schedule-split__members">
+        {% for row in rows %}
+        <li class="schedule-split__member">
+            {{ row.name }} — {{ row.reason_label }}
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+{% endmacro %}
+
+{# Предпросмотр подгруппы: состав, каталог окон подгруппы, охват и
+   (при разрешении) кнопка создания на всю волну. #}
+{% macro group_card(draft, members, member_ids, name, coverage, can_create,
+                    catalog_rows, catalog_limit, catalog_step,
+                    catalog_shortfall) %}
+{% if members %}
+<div class="schedule-split">
+    <h3 class="schedule-split__title">Предлагаемая группа</h3>
+    {% if name %}
+    <p class="schedule-split__name">Название: {{ name }}</p>
+    {% endif %}
+    <ul class="schedule-split__members">
+        {% for member_name in members %}
+        <li class="schedule-split__member">{{ member_name }}</li>
+        {% endfor %}
+    </ul>
+    {% if coverage %}
+    <p class="schedule-plan__note">{{ coverage }}</p>
+    {% endif %}
+    {{ catalog(
+        draft,
+        catalog_rows,
+        catalog_limit,
+        catalog_step,
+        can_create,
+        member_ids,
+        catalog_shortfall
+    ) }}
+</div>
+{% endif %}
+{% endmacro %}
+
+<section class="schedule-plan" aria-labelledby="draft-windows-title">
+    <div class="schedule-plan__head">
+        <h2 class="schedule-plan__title" id="draft-windows-title">
+            Предложенные окна
+        </h2>
+        {# Явные атрибуты на ссылке: без JS работает переход по href,
+           а htmx подменяет только контейнер секции. #}
+        <a class="btn btn--outline btn--sm"
+           href="/tutor/schedules/{{ draft.id }}?run=1"
+           hx-get="/tutor/schedules/{{ draft.id }}/windows?run=1"
+           hx-target="#draft-windows"
+           hx-swap="innerHTML">
+            <i data-lucide="search"></i>
+            Подобрать окна
+        </a>
+    </div>
+
+    {# Фиксированный текст: произвольный query в разметку не попадает. #}
+    {% if windows_split_error %}
+    <div class="error" role="alert">{{ windows_split_error }}</div>
+    {% endif %}
+
+    {% if windows_state == "hint" %}
+    <p class="schedule-plan__hint">{{ windows_hint }}</p>
+
+    {% elif windows_state in ("empty-draft", "below-min", "bad-workday", "no-intervals") %}
+    <p class="schedule-empty">{{ windows_empty }}</p>
+
+    {% elif windows_state == "too-many" %}
+    <p class="schedule-empty">{{ windows_message }}</p>
+    {% if windows_too_many_members %}
+    <ul class="schedule-split__members">
+        {% for member_name in windows_too_many_members %}
+        <li class="schedule-split__member">{{ member_name }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% elif windows_state in ("single", "single-partial") %}
+    <p class="schedule-plan__note">{{ windows_horizon }}</p>
+    {{ catalog(
+        draft,
+        windows_catalog,
+        windows_catalog_limit,
+        windows_catalog_step,
+        windows_catalog_enabled,
+        None,
+        windows_catalog_shortfall
+    ) }}
+    {{ excluded_list(windows_single_excluded) }}
+
+    {% elif windows_state == "split-terminal" %}
+    <p class="schedule-empty">{{ windows_message }}</p>
+    {{ excluded_list(windows_group_excluded) }}
+
+    {% elif windows_state in ("split", "split-limited", "split-partial") %}
+    {% if windows_limit_message %}
+    <p class="schedule-empty">{{ windows_limit_message }}</p>
+    {% endif %}
+    {% if windows_terminal_hint %}
+    <p class="schedule-plan__note">{{ windows_terminal_hint }}</p>
+    {% endif %}
+    {% if windows_horizon %}
+    <p class="schedule-plan__note">{{ windows_horizon }}</p>
+    {% endif %}
+
+    {{ group_card(
+        draft,
+        windows_group_members,
+        windows_group_member_ids,
+        windows_group_name,
+        windows_group_coverage,
+        windows_group_can_create,
+        windows_catalog,
+        windows_catalog_limit,
+        windows_catalog_step,
+        windows_catalog_shortfall
+    ) }}
+    {{ excluded_list(windows_group_excluded) }}
+
+    {% if windows_group_remaining_label %}
+    <div class="schedule-split__remaining">
+        <p class="schedule-split__note">{{ windows_group_remaining_label }}</p>
+        <ul class="schedule-split__members">
+            {% for member_name in windows_group_remaining %}
+            <li class="schedule-split__member">{{ member_name }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    {% if windows_split_partial_hint %}
+    <p class="schedule-plan__note">{{ windows_split_partial_hint }}</p>
+    {% endif %}
+
+    {# Каталог по всему составу в частичном состоянии: окон меньше недели,
+       поэтому он только предпросмотр — без кнопки создания. #}
+    {% if windows_single_catalog %}
+    {{ catalog(
+        draft,
+        windows_single_catalog,
+        windows_single_catalog_limit,
+        windows_single_catalog_step,
+        False,
+        None,
+        windows_single_catalog_shortfall
+    ) }}
+    {{ excluded_list(windows_single_excluded) }}
+    {% endif %}
+    {% endif %}
+</section>

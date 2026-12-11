@@ -1,0 +1,69 @@
+{# Карточка черновика. Контекст: option = {draft, member_count}.
+
+   Карточка — кликабельная ссылка на черновик (зона меню — отдельная,
+   как у группы). Меню содержит редактирование и удаление: правка
+   параметров открывается модалкой прямо из списка, не требуя перехода
+   на страницу черновика. Двухшаговое подтверждение без системного
+   диалога: первый клик переводит пункт в «Точно удалить?», второй
+   отправляет POST — ответ подменяет сетку. #}
+{% set draft = option.draft %}
+<article class="schedule-card" id="schedule-card-{{ draft.id }}">
+    <div class="schedule-card__head">
+        <a class="schedule-card__link" href="/tutor/schedules/{{ draft.id }}">
+            <h3 class="schedule-card__name">{{ draft.name }}</h3>
+            <p class="schedule-card__params">{{ schedule_params_label(draft) }}</p>
+        </a>
+
+        <div class="schedule-card__menu" x-data="{ open: false, confirming: false }"
+             @click.outside="open = false; confirming = false">
+            <button class="btn btn--ghost btn--icon" type="button"
+                    @click="open = !open; if (!open) confirming = false"
+                    :aria-expanded="open ? 'true' : 'false'"
+                    aria-haspopup="menu"
+                    aria-label="Действия с черновиком">
+                <i data-lucide="ellipsis"></i>
+            </button>
+            <div class="schedule-card__menu-list" role="menu" x-show="open" x-cloak>
+                {# Ссылка, а не кнопка: без JS hx-get не сработает, а переход
+                   по href откроет полноценную страницу формы. #}
+                <a class="schedule-card__menu-item"
+                   href="/tutor/schedules/{{ draft.id }}/edit"
+                   role="menuitem"
+                   hx-get="/tutor/schedules/{{ draft.id }}/edit"
+                   hx-target="#modal"
+                   hx-swap="innerHTML"
+                   @click="open = false">
+                    <i data-lucide="settings"></i>
+                    Редактировать
+                </a>
+                <button class="schedule-card__menu-item schedule-card__menu-item--danger"
+                        type="button" role="menuitem"
+                        x-show="!confirming"
+                        @click="confirming = true">
+                    <i data-lucide="trash-2"></i>
+                    Удалить
+                </button>
+                {# Пояснение о каскаде — всегда: состав мог измениться с
+                   момента отрисовки карточки (мгновенные действия другой
+                   вкладки), и текст обязан честно предупреждать. #}
+                <button class="schedule-card__menu-item schedule-card__menu-item--danger"
+                        type="button" role="menuitem"
+                        x-show="confirming" x-cloak
+                        hx-post="/tutor/schedules/{{ draft.id }}/delete"
+                        hx-target="#schedules-grid"
+                        hx-swap="innerHTML"
+                        @click="open = false; confirming = false">
+                    <i data-lucide="trash-2"></i>
+                    Точно удалить? Состав и интервалы тоже удалятся
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="schedule-card__metrics">
+        <span class="schedule-card__metric">
+            <i data-lucide="users"></i>
+            {{ schedule_members_label(option.member_count, draft) }}
+        </span>
+    </div>
+</article>

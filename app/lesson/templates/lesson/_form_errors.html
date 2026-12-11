@@ -1,0 +1,12 @@
+{# Ошибки валидации формы урока: общий фрагмент модалки (_form.html)
+   и полной страницы (form_page.html) — разметка одна, рендерится
+   только при непустом `errors`. #}
+{% if errors %}
+<div class="error" role="alert">
+    <ul>
+        {% for message in errors %}
+        <li>{{ message }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}

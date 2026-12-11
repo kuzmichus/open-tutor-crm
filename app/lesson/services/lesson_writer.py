@@ -127,7 +127,9 @@ def create_single_lesson(
     return lesson, []
 
 
-def create_series(db: Session, data: dict, tutor) -> tuple[list[Lesson], list[str]]:
+def create_series(
+    db: Session, data: dict, tutor, *, commit: bool = True
+) -> tuple[list[Lesson], list[str]]:
     """Создаёт серию одним коммитом: `LessonSeries` + уроки на все даты.
 
     Даты считаются генератором в настенном времени зоны педагога (дни
@@ -138,6 +140,11 @@ def create_series(db: Session, data: dict, tutor) -> tuple[list[Lesson], list[st
     (design D3/D5). Длительность уроков — из поля «Длительность» формы.
     При ошибке (пустые слоты, крой слот, отмена валидации) не сохраняется
     ни серия, ни уроки.
+
+    `commit=False` — режим без коммита для оркестрации вызывающей
+    стороны (TOCRM-83): серия остаётся неподтверждённой транзакцией,
+    и в ней же атомарно проходит очистка состава черновика; при ошибке
+    откатываются обе операции. По умолчанию поведение прежнее.
     """
     errors = validate_lesson_data(data, tutor)
     if errors:
@@ -171,11 +178,14 @@ def create_series(db: Session, data: dict, tutor) -> tuple[list[Lesson], list[st
     ]
     db.add_all(lessons)
     # `flush` до синхронизации: списанию нужен `id` урока. Серия коммитится
-    # одним разом вместе со всеми списаниями (design D6).
+    # одним разом вместе со всеми списаниями (design D6); в режиме без
+    # коммита это делает вызывающая сторона — одной транзакцией со своей
+    # записью (очистка черновика, TOCRM-83).
     db.flush()
     for lesson in lessons:
         sync_lesson_charge(db, lesson)
-    db.commit()
+    if commit:
+        db.commit()
     return lessons, []
 
 
