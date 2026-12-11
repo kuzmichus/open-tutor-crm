@@ -34,22 +34,28 @@
     <ul class="schedule-list">
         {% for row in members %}
         <li class="schedule-row schedule-member">
-            <div class="schedule-row__main">
-                <span class="schedule-row__name">{{ row.name }}</span>
-                {% if row.grade %}
-                <span class="schedule-row__meta">{{ row.grade }} класс</span>
-                {% endif %}
+            {# Шапка участника — отдельная строка: имя слева, «Убрать» справа.
+               Без обёртки строка была column-флексом, и `flex-basis: 140px`
+               у `.schedule-row__main` превращался в высоту блока с именем —
+               кнопка «уезжала» вниз через пустоту. #}
+            <div class="schedule-member__head">
+                <div class="schedule-row__main">
+                    <span class="schedule-row__name">{{ row.name }}</span>
+                    {% if row.grade %}
+                    <span class="schedule-row__meta">{{ row.grade }} класс</span>
+                    {% endif %}
+                </div>
+                <form method="post"
+                      action="/tutor/schedules/{{ draft.id }}/members/{{ row.member_id }}/delete"
+                      hx-post="/tutor/schedules/{{ draft.id }}/members/{{ row.member_id }}/delete"
+                      hx-target="#draft-members"
+                      hx-swap="innerHTML">
+                    <button class="btn btn--ghost btn--sm" type="submit">
+                        <i data-lucide="x"></i>
+                        Убрать
+                    </button>
+                </form>
             </div>
-            <form method="post"
-                  action="/tutor/schedules/{{ draft.id }}/members/{{ row.member_id }}/delete"
-                  hx-post="/tutor/schedules/{{ draft.id }}/members/{{ row.member_id }}/delete"
-                  hx-target="#draft-members"
-                  hx-swap="innerHTML">
-                <button class="btn btn--ghost btn--sm" type="submit">
-                    <i data-lucide="x"></i>
-                    Убрать
-                </button>
-            </form>
             {# Интервалы этого ученика: свой контейнер htmx и подпись. #}
             <div id="member-intervals-{{ row.member_id }}"
                  class="schedule-member__intervals">

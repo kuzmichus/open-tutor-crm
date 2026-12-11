@@ -1,5 +1,7 @@
 """Страницы «Составление расписания»: список, карточка, партиалы, доступ."""
 
+import re
+
 import pytest
 
 PASSWORD = "Секретный-Пароль-1"
@@ -323,6 +325,48 @@ def test_members_partial_renders_panel(owner, client, student_factory):
     partial = client.get(f"/tutor/schedules/{draft_id}/members")
     assert partial.status_code == 200
     assert "Партиальный" in partial.text
+
+
+def test_member_row_keeps_remove_button_in_head(owner, client, student_factory):
+    """Имя и «Убрать» живут в одной шапке строки участника.
+
+    Строка участника — flex-колонка (под ней интервалы на всю ширину),
+    поэтому у `.schedule-row__main` `flex-basis` работал бы как высота и
+    отрывал кнопку удаления от имени пустотой. Шапка `.schedule-member__head`
+    — отдельный flex-row контейнер, и оба элемента обязаны быть внутри него.
+    """
+    student_id = student_factory(tutor_id=owner, first_name="Шапочный")
+    response = _create_draft(client, name="Шапка строки участника")
+    assert response.status_code == 200
+    from app.database import SessionLocal
+    from app.scheduling.models.schedule_draft import ScheduleDraft
+    from app.scheduling.models.schedule_draft_member import ScheduleDraftMember
+
+    with SessionLocal() as db:
+        draft_id = (
+            db.query(ScheduleDraft).filter_by(name="Шапка строки участника").one().id
+        )
+
+    client.post(
+        f"/tutor/schedules/{draft_id}/members",
+        data={"student_id": student_id},
+        headers={"HX-Request": "true"},
+    )
+    with SessionLocal() as db:
+        member_id = (
+            db.query(ScheduleDraftMember).filter_by(draft_id=draft_id).one().id
+        )
+
+    page = client.get(f"/tutor/schedules/{draft_id}").text
+    head = re.search(
+        r'<div class="schedule-member__head">(.*?)</div>\s*<div id="member-intervals-',
+        page,
+        flags=re.S,
+    )
+    assert head, "у строки участника нет шапки .schedule-member__head"
+    assert "Шапочный" in head.group(1)
+    assert "Убрать" in head.group(1)
+    assert f"/members/{member_id}/delete" in head.group(1)
 
 
 def test_members_partial_empty_state(owner, client):
