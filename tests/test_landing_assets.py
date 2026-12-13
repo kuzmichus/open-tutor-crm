@@ -475,3 +475,18 @@ def test_editor_restores_asset_when_delete_fails(client, owner):
     assert "Math.min(savedIndex, all.length)" in page
     assert "all.add(asset, { at: index })" in page
     assert "editor.Assets.render()" in page
+
+
+def test_editor_treats_login_redirect_as_delete_failure(client, owner):
+    """303 на вход не должен выглядеть успешным удалением.
+
+    Истёкшая сессия даёт редирект на `/tutor/login`, и `fetch` по умолчанию
+    следует ему, получая страницу входа с 200. Поэтому запрос удаления
+    запрещает редиректы, а проверка успеха дополнительно смотрит на
+    `response.redirected`.
+    """
+    page = client.get("/tutor/landing/editor").text
+
+    assert "redirect: 'error'" in page
+    assert "response.redirected" in page
+    assert "!response.ok || response.redirected" in page

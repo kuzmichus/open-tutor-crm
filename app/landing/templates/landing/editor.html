@@ -404,10 +404,15 @@
                 var savedIndex = pendingRemovals[asset.cid];
                 delete pendingRemovals[asset.cid];
                 removing[name] = true;
+                // `redirect: 'error'` обязателен: истёкшая сессия даёт 303 на
+                // вход, fetch по умолчанию следует редиректу и получает
+                // страницу входа с 200. Без этой опции такой ответ выглядел
+                // бы успехом, хотя файл на диске остался.
                 fetch(assetsUrl + '/' + encodeURIComponent(name), {
-                    method: 'DELETE'
+                    method: 'DELETE',
+                    redirect: 'error'
                 }).then(function (response) {
-                    if (!response.ok) {
+                    if (!response.ok || response.redirected) {
                         throw new Error('HTTP ' + response.status);
                     }
                     setStatus('Изображение удалено', false);
