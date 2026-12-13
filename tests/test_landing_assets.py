@@ -8,6 +8,8 @@
 
 import json
 import re
+import shutil
+import subprocess
 from decimal import Decimal
 
 import pytest
@@ -467,11 +469,18 @@ def test_editor_confirms_local_asset_removal(client, owner):
 
 
 def test_editor_restores_asset_when_delete_fails(client, owner):
-    """Сбой DELETE возвращает ассет на прежнюю позицию и пишет об ошибке."""
+    """Сбой DELETE возвращает ассет на прежнюю позицию и пишет об ошибке.
+
+    Позиция берётся из той же коллекции, по которой `Assets.render()`
+    строит список, — иначе после загрузки нового ассета откат вернул бы его
+    не на прежнее место (см. сценарный тест ниже).
+    """
     page = client.get("/tutor/landing/editor").text
 
     assert "Не удалось удалить изображение" in page
     assert "pendingRemovals[asset.cid]" in page
+    assert "editor.Assets\n                    .getAll()" in page
+    assert "getAllVisible().indexOf" not in page
     assert "Math.min(savedIndex, all.length)" in page
     assert "all.add(asset, { at: index })" in page
     assert "editor.Assets.render()" in page
@@ -490,3 +499,176 @@ def test_editor_treats_login_redirect_as_delete_failure(client, owner):
     assert "redirect: 'error'" in page
     assert "response.redirected" in page
     assert "!response.ok || response.redirected" in page
+
+
+# Прогон инлайн-скрипта редактора в node с заглушками GrapesJS, DOM и fetch.
+# Строковые проверки не видят расхождения коллекций `getAll()`/`getAllVisible()`,
+# поэтому сценарий «загрузка → сбой удаления → прежняя позиция» проверяется
+# исполнением: коллекции повторяют семантику GrapesJS 0.23.9 (глобальный `add`
+# кладёт модель в видимую в конец, `render()` перестраивает список по `getAll`).
+_EDITOR_HARNESS = """
+'use strict';
+
+const script = __EDITOR_SCRIPT__;
+
+function makeCollection() {
+  return {
+    models: [],
+    get length() { return this.models.length; },
+    indexOf(model) { return this.models.indexOf(model); },
+    add(model, options) {
+      const at = options && typeof options.at === 'number'
+        ? options.at
+        : this.models.length;
+      this.models.splice(at, 0, model);
+      return model;
+    },
+    remove(model) {
+      const index = this.models.indexOf(model);
+      if (index >= 0) this.models.splice(index, 1);
+      return model;
+    },
+    reset(models) { this.models = models.slice(); },
+    where(attrs) {
+      return this.models.filter((model) => model.get('src') === attrs.src);
+    }
+  };
+}
+
+const all = makeCollection();
+const visible = makeCollection();
+const baseAdd = all.add;
+all.add = function (model, options) {
+  baseAdd.call(this, model, options);
+  visible.add(model);
+  return model;
+};
+const baseRemove = all.remove;
+all.remove = function (model) {
+  baseRemove.call(this, model);
+  visible.remove(model);
+  return model;
+};
+
+const Assets = {
+  getAll: () => all,
+  getAllVisible: () => visible,
+  render: () => visible.reset(all.models),
+  open: () => {}
+};
+
+const handlers = {};
+const editor = {
+  on(name, fn) { (handlers[name] = handlers[name] || []).push(fn); },
+  once() {},
+  getHtml: () => '',
+  getCss: () => '',
+  Assets
+};
+
+const clickHandlers = [];
+globalThis.window = { confirm: () => true };
+globalThis.grapesjs = { init: () => editor };
+globalThis.document = {
+  getElementById(id) {
+    if (id === 'landing-save') {
+      return { addEventListener() {} };
+    }
+    if (id === 'landing-status') {
+      return { textContent: '', classList: { toggle() {} } };
+    }
+    if (id === 'landing-assets' || id === 'landing-blocks') {
+      return { textContent: '[]' };
+    }
+    return { textContent: '{}' };
+  },
+  addEventListener(type, fn, capture) {
+    if (type === 'click' && capture) {
+      clickHandlers.push(fn);
+    }
+  }
+};
+globalThis.fetch = () => Promise.reject(new Error('offline'));
+
+new Function(script)();
+
+function makeAsset(id) {
+  return {
+    cid: 'cid-' + id,
+    view: { el: { id: id } },
+    get(key) {
+      return key === 'src' ? '/landing-assets/' + id + '.png' : undefined;
+    }
+  };
+}
+
+const first = makeAsset('a');
+const second = makeAsset('b');
+all.add(first);
+all.add(second);
+
+// Загрузка нового ассета: GrapesJS кладёт его в `all` с `{at: 0}`, а в
+// видимую коллекцию — в конец; карточка в DOM встаёт первой.
+const uploaded = makeAsset('c');
+all.add(uploaded, { at: 0 });
+
+const click = {
+  target: { closest: () => ({ parentNode: uploaded.view.el }) },
+  preventDefault() {},
+  stopPropagation() {}
+};
+clickHandlers.forEach((handler) => handler(click));
+
+// Штатный путь GrapesJS: `onRemove` убирает модель и эмитит `asset:remove`.
+all.remove(uploaded);
+(handlers['asset:remove'] || []).forEach((handler) => handler(uploaded));
+
+setTimeout(() => {
+  const order = (collection) => collection.models
+    .map((model) => model.cid)
+    .join(',');
+  process.stdout.write(order(all) + '|' + order(visible));
+}, 20);
+"""
+
+
+def _inline_editor_script(page):
+    """Возвращает инлайновый скрипт редактора из отрендеренной страницы."""
+    match = re.search(r"<script>\s*(\(function \(\).*?)</script>", page, re.S)
+    assert match, "в странице редактора нет инлайнового скрипта"
+    return match.group(1)
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None,
+    reason="для прогона инлайн-скрипта редактора нужен node",
+)
+def test_editor_rollback_keeps_position_of_uploaded_asset(
+    client, owner, tmp_path
+):
+    """Откат после сбоя DELETE возвращает загруженный ассет на его место.
+
+    После загрузки `all` и `getAllVisible()` расходятся порядком: новый ассет
+    первый в `all` и последний в видимой коллекции. Индекс из видимой
+    коллекции вернул бы его в конец, поэтому позиция берётся из `getAll()` —
+    той же коллекции, по которой `render()` строит список.
+    """
+    page = client.get("/tutor/landing/editor").text
+    script = _inline_editor_script(page)
+    harness = tmp_path / "editor_harness.js"
+    harness.write_text(
+        _EDITOR_HARNESS.replace("__EDITOR_SCRIPT__", json.dumps(script)),
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [shutil.which("node"), str(harness)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "cid-c,cid-a,cid-b|cid-c,cid-a,cid-b"
+    )
