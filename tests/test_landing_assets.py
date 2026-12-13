@@ -441,3 +441,37 @@ def test_editor_configures_asset_manager(client, owner):
     assert "method: 'DELETE'" in page
     assert "Загрузить изображение" in page
     assert "/landing-assets/" in page
+
+
+def test_editor_confirms_local_asset_removal(client, owner):
+    """Крестик локального ассета перехватывается до встроенного обработчика.
+
+    В GrapesJS 0.23.9 крестик — `[data-toggle=asset-remove]`, а его `onRemove`
+    гасит всплытие и сразу убирает модель. Поэтому подтверждение живёт в
+    слушателе на фазе capture; события `asset:remove:before` клик не проходит.
+    """
+    page = client.get("/tutor/landing/editor").text
+
+    assert "addEventListener('click'" in page
+    assert "closest('[data-toggle=\"asset-remove\"]')" in page
+    # Фаза capture обязательна: без неё встроенный обработчик уже сработал бы.
+    closest_at = page.index("closest('[data-toggle=\"asset-remove\"]')")
+    capture_at = page.index("}, true);")
+    assert closest_at < capture_at
+    assert "window.confirm(" in page
+    # Оба обязательных факта в тексте подтверждения.
+    assert "Файл будет удалён с диска" in page
+    assert "перестанут работать" in page
+    # Мёртвый обработчик программного удаления не должен вернуться.
+    assert "'asset:remove:before'" not in page
+
+
+def test_editor_restores_asset_when_delete_fails(client, owner):
+    """Сбой DELETE возвращает ассет на прежнюю позицию и пишет об ошибке."""
+    page = client.get("/tutor/landing/editor").text
+
+    assert "Не удалось удалить изображение" in page
+    assert "pendingRemovals[asset.cid]" in page
+    assert "Math.min(savedIndex, all.length)" in page
+    assert "all.add(asset, { at: index })" in page
+    assert "editor.Assets.render()" in page

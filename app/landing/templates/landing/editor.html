@@ -323,31 +323,87 @@
                 );
             });
 
+            // Позиции удаляемых ассетов (cid → индекс) и имена с DELETE в
+            // полёте. Позиция нужна для отката при сбое, имя — чтобы
+            // игнорировать повторный клик, пока запрос не завершился.
+            var pendingRemovals = {};
+            var removing = {};
+
+            // Корень карточки ассета по крестику: у модели GrapesJS есть
+            // обратная ссылка на view, а у view — на собственный элемент.
+            // Без модели не узнать `src` и позицию в списке.
+            function assetByRemoveControl(control) {
+                var root = control.parentNode;
+                var models = editor.Assets.getAll().models;
+                for (var i = 0; i < models.length; i++) {
+                    var view = models[i].view;
+                    if (view && view.el === root) {
+                        return models[i];
+                    }
+                }
+                return null;
+            }
+
             // Удаление ассета в редакторе удаляет и файл с диска: иначе
             // `assets/` копил бы картинки без ссылок. Ссылки абсолютные,
             // поэтому имя восстанавливается из префикса `/landing-assets/`.
-            // Сначала подтверждение: удалённый файл ломает ссылку на
-            // странице, и вернуть его из редактора нельзя.
-            editor.on('asset:remove:before', function (asset, remove, options) {
+            // В GrapesJS 0.23.9 крестик — это `[data-toggle=asset-remove]`
+            // с делегированным `onRemove`: он делает
+            // `stopImmediatePropagation()` и сразу убирает модель из
+            // коллекции. Событие `asset:remove:before` эмитится только при
+            // программном `Assets.remove(...)`, поэтому подтверждение живёт
+            // в перехватчике клика на фазе capture — до встроенного
+            // обработчика, который гасит всплытие.
+            document.addEventListener('click', function (event) {
+                var target = event.target;
+                var control = target && target.closest
+                    ? target.closest('[data-toggle="asset-remove"]')
+                    : null;
+                if (!control) {
+                    return;
+                }
+                var asset = assetByRemoveControl(control);
                 var name = assetName(asset && asset.get('src'));
+                // Внешний ассет (URL): удалять с диска нечего, предупреждение
+                // было бы ложью, а DELETE не нужен.
                 if (!name) {
                     return;
                 }
-                var confirmed = window.confirm(
-                    'Удалить изображение из библиотеки? Файл будет удалён ' +
-                    'с диска, а ссылки на него на странице перестанут ' +
-                    'работать.'
-                );
-                if (!confirmed && options) {
-                    options.abort = true;
+                // Пока DELETE в полёте, повторный клик игнорируем: второго
+                // диалога, запроса и отката быть не должно.
+                if (removing[name]) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
                 }
-            });
+                var confirmed = window.confirm(
+                    'Удалить изображение из библиотеки? ' +
+                    'Файл будет удалён с диска, а ссылки на него на странице ' +
+                    'перестанут работать.'
+                );
+                if (!confirmed) {
+                    // Отмена — полный no-op: гасим событие, чтобы встроенный
+                    // `onRemove` не убрал модель и не отправил DELETE.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
+                // Подтверждение не гасит событие: удаление делает штатный
+                // обработчик GrapesJS, а `asset:remove` отправит DELETE.
+                // Позицию запоминаем до удаления — для отката при сбое.
+                pendingRemovals[asset.cid] = editor.Assets
+                    .getAllVisible()
+                    .indexOf(asset);
+            }, true);
 
             editor.on('asset:remove', function (asset) {
                 var name = assetName(asset && asset.get('src'));
                 if (!name) {
                     return;
                 }
+                var savedIndex = pendingRemovals[asset.cid];
+                delete pendingRemovals[asset.cid];
+                removing[name] = true;
                 fetch(assetsUrl + '/' + encodeURIComponent(name), {
                     method: 'DELETE'
                 }).then(function (response) {
@@ -356,7 +412,18 @@
                     }
                     setStatus('Изображение удалено', false);
                 }).catch(function () {
+                    // Сбой: возвращаем ассет на прежнюю позицию, иначе
+                    // картинка пропала бы из списка, оставшись на диске.
+                    // Индекс ограничиваем текущей длиной списка.
+                    var all = editor.Assets.getAll();
+                    var index = typeof savedIndex === 'number' && savedIndex >= 0
+                        ? Math.min(savedIndex, all.length)
+                        : all.length;
+                    all.add(asset, { at: index });
+                    editor.Assets.render();
                     setStatus('Не удалось удалить изображение', true);
+                }).finally(function () {
+                    delete removing[name];
                 });
             });
 
