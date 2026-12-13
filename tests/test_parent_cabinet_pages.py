@@ -259,14 +259,21 @@ def test_parent_group_lesson_visible_with_group_name(
 
     group_id = group_factory(tutor_id=owner, name="Алгебра-7")
     group_member_factory(group_id=group_id, student_id=student_id)
+    # Время урока — «завтра» относительно текущего момента. В воскресенье
+    # «завтра» попадает уже в следующую неделю, поэтому неделю сетки
+    # фиксируем через `?start=` датой урока: иначе тест зеленел бы только
+    # с понедельника по субботу.
+    lesson_starts = utcnow() + timedelta(days=1)
     lesson_factory(
         group_id=group_id,
         student_id=None,
         status="planned",
-        starts_at=utcnow() + timedelta(days=1),
+        starts_at=lesson_starts,
     )
 
-    page = client.get("/parent/lessons").text
+    page = client.get(
+        f"/parent/lessons?start={lesson_starts.date().isoformat()}"
+    ).text
     assert "Аня · Алгебра-7" in page
 
 
