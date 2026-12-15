@@ -421,6 +421,11 @@ def migrate_legacy_layout(root: str | Path) -> None:
     что файл уже перенёс параллельный воркер, и не считается ошибкой.
     Конфликт (`main/<файл>` уже существует) не перезаписывает данные:
     файл корня остаётся на месте, в лог идёт `WARNING`.
+
+    После файлов и меты ставится маркер `.legacy-migrated`: он отличает
+    остатки конфликта от ещё не перенесённых файлов. При ручном откате на
+    старую версию маркер нужно удалить, иначе повторное обновление не
+    подхватит вернувшиеся в корень файлы.
     """
     base = Path(root).expanduser().resolve()
     if (base / MIGRATION_MARKER_NAME).is_file():
@@ -431,10 +436,13 @@ def migrate_legacy_layout(root: str | Path) -> None:
     sources = [
         base / name for name in LEGACY_FILE_NAMES if (base / name).is_file()
     ]
-    if not sources:
+    storage = LandingStorage(base, MAIN_SLUG)
+    # Прерванная миграция могла уже перенести все файлы, но не успеть
+    # записать мету и маркер: тогда источников нет, а `main/` уже создан.
+    # Пустой корень (без `main/`) по-прежнему ничего не создаёт.
+    if not sources and not storage.landing_dir.is_dir():
         return
 
-    storage = LandingStorage(base, MAIN_SLUG)
     storage.landing_dir.mkdir(parents=True, exist_ok=True)
     for source in sources:
         target = storage.landing_dir / source.name

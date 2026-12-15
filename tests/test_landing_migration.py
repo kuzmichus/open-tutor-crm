@@ -186,6 +186,58 @@ def test_interrupted_migration_is_retried(tmp_path, monkeypatch):
     assert (root / "index.html").is_file()
 
 
+def test_interrupted_migration_without_sources_is_completed(
+    tmp_path, monkeypatch
+):
+    """Обрыв после переноса последнего HTML: повтор дописывает мету и маркер."""
+    root = tmp_path / "landing"
+    root.mkdir()
+    (root / "index.html").write_text("старый index.html", encoding="utf-8")
+
+    original_write_meta = LandingStorage.write_meta
+
+    def failing_write_meta(self, meta):
+        raise RuntimeError("обрыв")
+
+    monkeypatch.setattr(LandingStorage, "write_meta", failing_write_meta)
+    with pytest.raises(RuntimeError):
+        migrate_legacy_layout(root)
+
+    assert (root / "main" / "index.html").is_file()
+    assert not (root / "index.html").exists()
+    assert not (root / "main" / "meta.json").exists()
+    assert not (root / storage_module.MIGRATION_MARKER_NAME).exists()
+
+    monkeypatch.setattr(LandingStorage, "write_meta", original_write_meta)
+    migrate_legacy_layout(root)
+
+    assert (root / "main" / "meta.json").is_file()
+    assert (root / storage_module.MIGRATION_MARKER_NAME).is_file()
+    assert LandingStorage(root).has_published() is True
+
+
+def test_reupgrade_after_documented_rollback_migrates_again(
+    tmp_path, monkeypatch
+):
+    """После отката с удалением маркера повторное обновление снова переносит файлы."""
+    root = tmp_path / "landing"
+    _write_legacy(root)
+    migrate_legacy_layout(root)
+
+    # Ручной откат по README/CHANGELOG: вернуть HTML в корень и удалить маркер.
+    for name in LEGACY_FILE_NAMES:
+        os.replace(root / "main" / name, root / name)
+    (root / storage_module.MIGRATION_MARKER_NAME).unlink()
+    monkeypatch.setattr(settings, "landing_root", str(root))
+
+    storage = get_storage()
+
+    assert storage.has_published() is True
+    assert (root / "main" / "index.html").is_file()
+    assert not (root / "index.html").exists()
+    assert (root / storage_module.MIGRATION_MARKER_NAME).is_file()
+
+
 def test_meta_is_written_after_files(tmp_path, monkeypatch):
     """К мете все перенесённые файлы уже лежат в `main/`."""
     root = tmp_path / "landing"
