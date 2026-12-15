@@ -152,6 +152,26 @@ def test_legacy_files_are_served_after_lazy_migration(
     assert client.get(f"/landing-assets/{asset_name}").status_code == 200
 
 
+def test_conflict_leftover_does_not_republish_after_unpublish(
+    client, landing_root, single_mode
+):
+    """Конфликтный `index.html` в корне не публикуется после снятия с публикации."""
+    landing_root.mkdir()
+    (landing_root / "index.html").write_text("<h1>старая</h1>", encoding="utf-8")
+    (landing_root / "main").mkdir()
+    (landing_root / "main" / "index.html").write_text(PAGE, encoding="utf-8")
+
+    assert client.get("/").text == PAGE
+
+    LandingStorage(landing_root).unpublish()
+
+    response = client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/tutor/"
+    assert (landing_root / "index.html").is_file()
+
+
 # --------------------------------------------------------------------------
 # Курсовой лендинг: `/lp/<slug>`
 # --------------------------------------------------------------------------

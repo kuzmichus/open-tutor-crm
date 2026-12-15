@@ -126,6 +126,66 @@ def test_conflict_keeps_existing_main_file(tmp_path, caplog):
     assert not (root / "draft.html").exists()
 
 
+def test_legacy_conflict_does_not_republish_after_unpublish(
+    tmp_path, monkeypatch, caplog
+):
+    """Остаток конфликта в корне не возвращает снятую публикацию.
+
+    Маркер завершённой миграции отличает «конфликт уже обработан» от
+    «файл ещё не перенесён»: иначе после `unpublish()` следующий
+    `get_storage()` забрал бы старый `index.html` из корня и опубликовал его.
+    """
+    root = tmp_path / "landing"
+    _write_legacy(root)
+    (root / "main").mkdir()
+    (root / "main" / "index.html").write_text("новая", encoding="utf-8")
+    monkeypatch.setattr(settings, "landing_root", str(root))
+
+    storage = get_storage()
+    assert storage.has_published() is True
+    assert (root / storage_module.MIGRATION_MARKER_NAME).is_file()
+
+    storage.unpublish()
+    caplog.clear()
+
+    with caplog.at_level(logging.DEBUG, logger="landing"):
+        storage = get_storage()
+
+    assert storage.has_published() is False
+    assert not (root / "main" / "index.html").exists()
+    # Конфликтный файл остаётся на месте и не трогает `main/`.
+    assert (root / "index.html").read_text(encoding="utf-8") == (
+        "старый index.html"
+    )
+    assert caplog.text == ""
+
+
+def test_interrupted_migration_is_retried(tmp_path, monkeypatch):
+    """Без маркера следующий запуск доводит миграцию до конца."""
+    root = tmp_path / "landing"
+    _write_legacy(root)
+    (root / "main").mkdir()
+    (root / "main" / "index.html").write_text("новая", encoding="utf-8")
+
+    original_write_meta = LandingStorage.write_meta
+
+    def failing_write_meta(self, meta):
+        raise RuntimeError("обрыв")
+
+    monkeypatch.setattr(LandingStorage, "write_meta", failing_write_meta)
+    with pytest.raises(RuntimeError):
+        migrate_legacy_layout(root)
+
+    assert not (root / storage_module.MIGRATION_MARKER_NAME).exists()
+
+    monkeypatch.setattr(LandingStorage, "write_meta", original_write_meta)
+    migrate_legacy_layout(root)
+
+    assert (root / storage_module.MIGRATION_MARKER_NAME).is_file()
+    assert (root / "main" / "meta.json").is_file()
+    assert (root / "index.html").is_file()
+
+
 def test_meta_is_written_after_files(tmp_path, monkeypatch):
     """К мете все перенесённые файлы уже лежат в `main/`."""
     root = tmp_path / "landing"

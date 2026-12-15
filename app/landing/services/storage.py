@@ -64,6 +64,11 @@ logger = logging.getLogger("landing")
 # Имена файлов старой раскладки: лежали прямо в корне `LANDING_ROOT`.
 LEGACY_FILE_NAMES = ("draft.html", "index.html", "index.prev.html")
 
+# Маркер завершённой миграции. Остатки старых файлов, оставленные из-за
+# конфликта, больше не переносятся: иначе после `unpublish()` следующее
+# обращение к хранилищу вернуло бы снятую публикацию из корня.
+MIGRATION_MARKER_NAME = ".legacy-migrated"
+
 # Ошибка занятого слага: каталог с таким именем уже есть в корне.
 ERROR_SLUG_TAKEN = "Этот слаг уже занят — выберите другой."
 
@@ -418,6 +423,11 @@ def migrate_legacy_layout(root: str | Path) -> None:
     файл корня остаётся на месте, в лог идёт `WARNING`.
     """
     base = Path(root).expanduser().resolve()
+    if (base / MIGRATION_MARKER_NAME).is_file():
+        # Миграция уже завершена: файлы в корне — это остатки конфликта,
+        # которые по ТЗ не удаляются, но и повторно переноситься не должны.
+        return
+
     sources = [
         base / name for name in LEGACY_FILE_NAMES if (base / name).is_file()
     ]
@@ -446,6 +456,11 @@ def migrate_legacy_layout(root: str | Path) -> None:
     # завершённой.
     if not storage.meta_path.exists():
         storage.write_meta(storage.default_meta())
+
+    # Маркер завершённой миграции ставится только после всех файлов и меты:
+    # прерванный запуск его не оставит и повторит перенос целиком, а
+    # завершённый — больше не тронет оставшиеся в корне конфликтные файлы.
+    (base / MIGRATION_MARKER_NAME).touch()
 
 
 def get_landing(slug: str) -> LandingMeta | None:
