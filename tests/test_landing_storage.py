@@ -549,9 +549,12 @@ def test_assets_are_a_shared_pool(tmp_path):
 # Создание и перечень лендингов
 # --------------------------------------------------------------------------
 
-def test_create_landing_creates_only_catalog_and_meta(landing_root):
-    """Создание пишет каталог и мету, черновика и публикации нет."""
-    meta = create_landing("python-course", "  Курс Python  ", "course")
+def test_create_landing_creates_catalog_meta_and_draft(landing_root):
+    """Создание пишет каталог, мету и готовый черновик; публикации нет."""
+    draft = "<!doctype html><html><body><h1>Курс</h1></body></html>"
+    meta = create_landing(
+        "python-course", "  Курс Python  ", "course", draft_html=draft
+    )
 
     assert landing_root.joinpath("python-course").is_dir()
     assert meta.slug == "python-course"
@@ -561,7 +564,8 @@ def test_create_landing_creates_only_catalog_and_meta(landing_root):
     storage = LandingStorage(landing_root, "python-course")
     assert storage.meta_path.is_file()
     assert storage.read_meta() == meta
-    assert storage.has_draft() is False
+    assert storage.has_draft() is True
+    assert storage.read_draft_html() == draft
     assert storage.has_published() is False
 
 

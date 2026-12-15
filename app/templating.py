@@ -170,3 +170,10 @@ from app.landing.services.template import (  # noqa: E402
 )
 
 register_landing_template_helpers()
+
+# Фильтр даты создания лендинга (`ДД.ММ.ГГГГ`, пустая дата — «—»).
+from app.landing.services.presentation import (  # noqa: E402
+    register_template_helpers as register_landing_presentation_helpers,
+)
+
+register_landing_presentation_helpers()

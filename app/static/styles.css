@@ -10687,6 +10687,128 @@
     height: auto;
   }
 
+  /* ==========================================================================
+     Лендинги: список страниц и форма создания
+     ========================================================================== */
+  .landing-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+  }
+
+  .landing-row {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 3);
+    padding: calc(var(--space) * 4) calc(var(--space) * 6);
+    border-bottom: 1px solid var(--border);
+
+    &:last-child { border-bottom: 0; }
+
+    @media (min-width: 768px) {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+  }
+
+  .landing-row__main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+  }
+
+  .landing-row__head {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    flex-wrap: wrap;
+  }
+
+  .landing-row__title {
+    font-size: var(--text-base);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .landing-row__meta {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 3);
+    flex-wrap: wrap;
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+  }
+
+  .landing-row__address,
+  .landing-row__link {
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .landing-row__address { color: var(--muted-foreground); }
+
+  .landing-row__link {
+    color: var(--brand);
+    text-decoration: none;
+
+    &:hover { text-decoration: underline; }
+  }
+
+  .landing-row__date {
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
+  .landing-row__actions {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    flex-wrap: wrap;
+  }
+
+  .landing-empty {
+    padding: calc(var(--space) * 5) calc(var(--space) * 6);
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+  }
+
+  .landing-slug {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  .landing-slug__prefix {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 calc(var(--space) * 3);
+    border: 1px solid var(--input);
+    border-right: 0;
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+
+  .landing-slug__input {
+    flex: 1;
+    min-width: 0;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  }
+
+  .landing-form__hint {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+  }
+
 @layer utilities {
   /* Утилиты — минимальный набор */
   .sr-only {

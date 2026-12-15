@@ -39,6 +39,7 @@ import json
 import logging
 import os
 import re
+import shutil
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -526,6 +527,17 @@ def get_landing(slug: str) -> LandingMeta | None:
     return LandingStorage(_storage_root(), slug).read_meta()
 
 
+def is_slug_taken(slug: str) -> bool:
+    """True, если каталог с таким слагом уже есть в `LANDING_ROOT`.
+
+    Проверяется именно каталог, а не только читаемая мета: занятое имя
+    нельзя перезаписать, даже если каталог положили руками без `meta.json`.
+    """
+    if validate_slug(slug):
+        return slug == MAIN_SLUG
+    return (_storage_root() / slug).exists()
+
+
 def list_landings() -> list[LandingMeta]:
     """Перечень лендингов: главный первым, курсовые — от новых к старым.
 
@@ -559,13 +571,23 @@ def list_landings() -> list[LandingMeta]:
     return [main_meta, *courses]
 
 
-def create_landing(slug: str, title: str, template: str) -> LandingMeta:
-    """Создаёт каталог и мету курсового лендинга; черновик не пишет.
+def create_landing(
+    slug: str,
+    title: str,
+    template: str,
+    *,
+    draft_html: str | None = None,
+) -> LandingMeta:
+    """Создаёт каталог, мету и (если передан) черновик курсового лендинга.
 
     Правила слага и названия проверяются повторно, у самой записи: сервис
     вызывают и из формы TOCRM-74, и из тестов. `mkdir` без `exist_ok`
     превращает гонку двух одновременных созданий в ту же ошибку «слаг
     занят» вместо молчаливой перезаписи чужой меты.
+
+    `draft_html` передаётся уже отрендеренным: ошибка шаблона случается до
+    вызова и не оставляет на диске каталога и меты. Если запись черновика
+    всё же сорвалась, только что созданный каталог удаляется целиком.
     """
     errors = validate_slug(slug) + validate_title(title)
     if errors:
@@ -588,7 +610,17 @@ def create_landing(slug: str, title: str, template: str) -> LandingMeta:
         template=template,
         created_at=utcnow(),
     )
-    return LandingStorage(root, slug).write_meta(meta)
+    storage = LandingStorage(root, slug)
+    try:
+        saved = storage.write_meta(meta)
+        if draft_html is not None:
+            storage.save_draft(draft_html)
+    except Exception:
+        # Каталог создан этим вызовом, поэтому при сбое его можно убрать
+        # целиком — на диске не остаётся полусозданного лендинга.
+        shutil.rmtree(landing_dir, ignore_errors=True)
+        raise
+    return saved
 
 
 def get_storage(slug: str = MAIN_SLUG) -> LandingStorage:
