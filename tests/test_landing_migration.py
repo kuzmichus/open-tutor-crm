@@ -7,6 +7,8 @@
 
 import logging
 import os
+import threading
+from contextlib import contextmanager
 
 import pytest
 from app.config import settings
@@ -158,6 +160,102 @@ def test_legacy_conflict_does_not_republish_after_unpublish(
         "старый index.html"
     )
     assert caplog.text == ""
+
+
+def test_late_worker_rechecks_marker_inside_lock(tmp_path, monkeypatch):
+    """Запоздавший воркер не восстанавливает снятую публикацию.
+
+    Чередование: воркер A задержался до получения блокировки, воркер B
+    завершил миграцию с конфликтом `index.html` и поставил маркер, затем
+    страницу сняли с публикации. A после получения блокировки обязан
+    перепроверить маркер и не переносить конфликтный файл из корня.
+    """
+    root = tmp_path / "landing"
+    _write_legacy(root)
+    (root / "main").mkdir()
+    (root / "main" / "index.html").write_text("новая", encoding="utf-8")
+    monkeypatch.setattr(settings, "landing_root", str(root))
+
+    original_lock = storage_module._migration_lock
+    worker_paused = threading.Event()
+    resume_worker = threading.Event()
+    first_call = True
+
+    @contextmanager
+    def delayed_lock(base):
+        nonlocal first_call
+        if first_call:
+            first_call = False
+            worker_paused.set()
+            assert resume_worker.wait(timeout=5)
+        with original_lock(base):
+            yield
+
+    monkeypatch.setattr(storage_module, "_migration_lock", delayed_lock)
+
+    errors: list[BaseException] = []
+
+    def late_worker() -> None:
+        try:
+            migrate_legacy_layout(root)
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    worker = threading.Thread(target=late_worker)
+    worker.start()
+    try:
+        assert worker_paused.wait(timeout=5)
+
+        # Другой воркер завершает миграцию, после чего публикацию снимают.
+        migrate_legacy_layout(root)
+        storage = get_storage()
+        storage.unpublish()
+    finally:
+        resume_worker.set()
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert errors == []
+    storage = get_storage()
+    assert storage.has_published() is False
+    assert not (root / "main" / "index.html").exists()
+    assert (root / "index.html").read_text(encoding="utf-8") == (
+        "старый index.html"
+    )
+
+
+def test_migration_lock_is_exclusive_between_workers(tmp_path, monkeypatch):
+    """Пока один воркер мигрирует, второй не может войти в критическую секцию."""
+    fcntl = pytest.importorskip("fcntl")
+    root = tmp_path / "landing"
+    _write_legacy(root)
+
+    original_lock = storage_module._migration_lock
+    lock_held = threading.Event()
+    release = threading.Event()
+
+    @contextmanager
+    def paused_lock(base):
+        with original_lock(base):
+            lock_held.set()
+            assert release.wait(timeout=5)
+            yield
+
+    monkeypatch.setattr(storage_module, "_migration_lock", paused_lock)
+    worker = threading.Thread(target=migrate_legacy_layout, args=(root,))
+    worker.start()
+    try:
+        assert lock_held.wait(timeout=5)
+        fd = os.open(root, os.O_RDONLY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+    finally:
+        release.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive()
 
 
 def test_interrupted_migration_is_retried(tmp_path, monkeypatch):

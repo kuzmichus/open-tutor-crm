@@ -39,10 +39,16 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover — Windows
+    fcntl = None  # type: ignore[assignment]
 
 from app.config import settings
 from app.landing.services.landing_meta import (
@@ -408,6 +414,29 @@ def _storage_root() -> Path:
     return Path(settings.landing_root).expanduser().resolve()
 
 
+@contextmanager
+def _migration_lock(base: Path):
+    """Межпроцессная блокировка миграции на каталоге `LANDING_ROOT`.
+
+    Блокируем дескриптор самого каталога, а не файл-замок: так на пустом
+    корне не появляется лишних файлов, а `flock` сериализует воркеров
+    между процессами. На платформах без `fcntl` блокировка вырождается,
+    но остаётся повторная проверка маркера внутри критической секции.
+    """
+    if fcntl is None:
+        yield
+        return
+    fd = os.open(base, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def migrate_legacy_layout(root: str | Path) -> None:
     """Переносит файлы старой раскладки из корня в `main/`.
 
@@ -422,17 +451,30 @@ def migrate_legacy_layout(root: str | Path) -> None:
     Конфликт (`main/<файл>` уже существует) не перезаписывает данные:
     файл корня остаётся на месте, в лог идёт `WARNING`.
 
-    После файлов и меты ставится маркер `.legacy-migrated`: он отличает
-    остатки конфликта от ещё не перенесённых файлов. При ручном откате на
+    После файлов и меты ставит маркер `.legacy-migrated`, который отличает
+    остатки конфликта от ещё не перенесённых файлов. Маркер проверяется
+    повторно уже под межпроцессной блокировкой: воркер, задержавшийся до
+    её получения после чужой миграции и `unpublish()`, не должен вернуть
+    снятую публикацию из конфликтного файла в корне. При ручном откате на
     старую версию маркер нужно удалить, иначе повторное обновление не
     подхватит вернувшиеся в корень файлы.
     """
     base = Path(root).expanduser().resolve()
     if (base / MIGRATION_MARKER_NAME).is_file():
-        # Миграция уже завершена: файлы в корне — это остатки конфликта,
-        # которые по ТЗ не удаляются, но и повторно переноситься не должны.
+        # Быстрый путь для уже мигрированной установки: не берём блокировку
+        # на каждом запросе. Под блокировкой маркер будет проверен ещё раз.
+        return
+    if not base.is_dir():
         return
 
+    with _migration_lock(base):
+        if (base / MIGRATION_MARKER_NAME).is_file():
+            return
+        _migrate_legacy_layout_locked(base)
+
+
+def _migrate_legacy_layout_locked(base: Path) -> None:
+    """Перенос файлов старой раскладки под захваченной блокировкой."""
     sources = [
         base / name for name in LEGACY_FILE_NAMES if (base / name).is_file()
     ]
