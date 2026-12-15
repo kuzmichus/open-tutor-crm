@@ -1,36 +1,71 @@
-"""Хранилище лендинга на диске: файлы, без веба и без базы.
+"""Хранилище лендингов на диске: файлы, без веба и без базы.
 
-Раскладка каталога `LANDING_ROOT`:
+Раскладка каталога `LANDING_ROOT` плоская — «каталог на лендинг»:
 
 ```
 landing/
-  draft.html        черновик (пишет редактор, показывает предпросмотр)
-  index.html        опубликованная страница → GET /
-  index.prev.html   бэкап прошлой публикации
-  assets/<uuid>.<ext>  картинки редактора, публично /landing-assets/...
+  main/                 главный лендинг → GET /
+    draft.html          черновик (пишет редактор, показывает предпросмотр)
+    index.html          опубликованная страница
+    index.prev.html     бэкап прошлой публикации
+    meta.json           слаг, название, шаблон, время создания
+  <slug>/               курсовой лендинг → GET /lp/<slug>
+    … те же файлы …
+  assets/<uuid>.<ext>   общий пул картинок, публично /landing-assets/...
 ```
 
-Почему диск, а не `FILES_*`/S3: лендинг один на установку, его HTML —
-обычный файл, а публичная отдача не должна зависеть от бэкенда загрузок.
+Почему диск, а не `FILES_*`/S3: HTML лендинга — обычный файл, а публичная
+отдача не должна зависеть от бэкенда загрузок. Раскладка плоская, потому
+что `assets/` уже лежит в корне и менять адреса `/landing-assets/...` в
+опубликованных страницах нельзя; конфликт имён закрывают резервы слагов
+`main`, `assets` и `lp` (`app/landing/services/slug.py`).
 
 Каталоги создаются лениво, при первой записи: чтения на пустом корне
 отвечают «нет» без исключений, поэтому свежая установка не требует
-подготовки каталога. Запись идёт через временный файл и `os.replace` —
-атомарная замена не оставляет половину страницы под итоговым именем, если
-процесс упал посреди записи (тот же приём, что в локальном хранилище
-файлов).
+подготовки каталога. Исключение — ленивая миграция старой раскладки: файлы
+`draft.html`, `index.html` и `index.prev.html` из корня переносятся в
+`main/` при первом обращении к хранилищу (`migrate_legacy_layout`).
+
+Запись идёт через временный файл и `os.replace` — атомарная замена не
+оставляет половину страницы под итоговым именем, если процесс упал посреди
+записи (тот же приём, что в локальном хранилище файлов).
 
 Имя ассета генерирует сервер: `uuid4` и расширение исходного файла.
 Пользовательское имя в путь не попадает — только расширение из allowlist,
 поэтому обход каталога через имя файла невозможен.
 """
 
+import json
+import logging
 import os
 import re
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from app.config import settings
+from app.landing.services.landing_meta import (
+    DEFAULT_TEMPLATE_ID,
+    MAIN_SLUG,
+    MAIN_TITLE,
+    LandingMeta,
+)
+from app.landing.services.slug import (
+    validate_slug,
+    validate_title,
+)
+from app.tutor.services.clock import as_utc, utcnow
+
+# Логгер модуля — по образцу `mail` и `gcalendar`: интеграционные события
+# (миграция раскладки, битая мета) видны без настройки корневого логгера.
+logger = logging.getLogger("landing")
+
+# Имена файлов старой раскладки: лежали прямо в корне `LANDING_ROOT`.
+LEGACY_FILE_NAMES = ("draft.html", "index.html", "index.prev.html")
+
+# Ошибка занятого слага: каталог с таким именем уже есть в корне.
+ERROR_SLUG_TAKEN = "Этот слаг уже занят — выберите другой."
 
 # Расширения картинок, которые принимает редактор. Список совпадает с
 # маршрутом отдачи ассетов (`app/landing/views/assets.py`): сохранить файл,
@@ -89,36 +124,53 @@ def is_valid_asset_content(filename: str, content: bytes) -> bool:
 
 
 class LandingStorage:
-    """Файлы лендинга в каталоге `root`; каталог создаётся при записи."""
+    """Файлы одного лендинга в `root/<slug>`; каталог создаётся при записи.
+
+    Ассеты общие для всех лендингов и лежат в `root/assets`: картинка,
+    вставленная в курсовую страницу, не должна дублироваться в каждом
+    каталоге. Публичный адрес ассета от слага не зависит.
+    """
 
     draft_name = "draft.html"
     index_name = "index.html"
     prev_name = "index.prev.html"
+    meta_name = "meta.json"
     assets_dirname = "assets"
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, slug: str = MAIN_SLUG) -> None:
         self.root = Path(root).expanduser().resolve()
+        self.slug = slug
 
     # --- Пути -------------------------------------------------------------
 
     @property
+    def landing_dir(self) -> Path:
+        """Каталог этого лендинга: `root/main` или `root/<slug>`."""
+        return self.root / self.slug
+
+    @property
     def draft_path(self) -> Path:
         """Черновик страницы."""
-        return self.root / self.draft_name
+        return self.landing_dir / self.draft_name
 
     @property
     def index_path(self) -> Path:
-        """Опубликованная страница — её отдаёт `GET /`."""
-        return self.root / self.index_name
+        """Опубликованная страница — её отдаёт `GET /` или `/lp/<slug>`."""
+        return self.landing_dir / self.index_name
 
     @property
     def prev_path(self) -> Path:
         """Бэкап прошлой публикации; при `unpublish` не трогается."""
-        return self.root / self.prev_name
+        return self.landing_dir / self.prev_name
+
+    @property
+    def meta_path(self) -> Path:
+        """Мета лендинга: слаг, название, шаблон и время создания."""
+        return self.landing_dir / self.meta_name
 
     @property
     def assets_dir(self) -> Path:
-        """Каталог картинок редактора."""
+        """Общий каталог картинок всех лендингов."""
         return self.root / self.assets_dirname
 
     def asset_path(self, name: str) -> Path:
@@ -138,6 +190,125 @@ class LandingStorage:
             raise ValueError(f"Недопустимое имя ассета: {name!r}")
         return self.assets_dir / name
 
+    # --- Мета -------------------------------------------------------------
+
+    def default_meta(self) -> LandingMeta:
+        """Мета главного лендинга по умолчанию (без файла и времени)."""
+        return LandingMeta(
+            slug=MAIN_SLUG,
+            title=MAIN_TITLE,
+            template=DEFAULT_TEMPLATE_ID,
+            created_at=None,
+        )
+
+    def read_meta(self) -> LandingMeta | None:
+        """Мета лендинга; `None` — меты нет или она невалидна.
+
+        Для главного лендинга `None` не возвращается: без файла или с битым
+        файлом он берёт мету по умолчанию, иначе `/` пропал бы из-за
+        повреждённого `meta.json`. Курсовой лендинг без читаемой меты
+        считается несуществующим, а его файлы не трогаются — каталог мог
+        положить человек.
+        """
+        fallback = self.slug == MAIN_SLUG
+        try:
+            data = json.loads(self.meta_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            if fallback:
+                return self.default_meta()
+            logger.warning(
+                "У лендинга «%s» нет meta.json — запись пропущена", self.slug
+            )
+            return None
+        except (OSError, ValueError):
+            return self._broken_meta()
+
+        if not isinstance(data, dict):
+            return self._broken_meta()
+        title = data.get("title")
+        template = data.get("template")
+        if (
+            not isinstance(title, str)
+            or not title.strip()
+            or not isinstance(template, str)
+            or not template.strip()
+        ):
+            return self._broken_meta()
+
+        stored_slug = data.get("slug")
+        if isinstance(stored_slug, str) and stored_slug != self.slug:
+            # Побеждает имя каталога: слаг — это адрес и путь, а поле в
+            # мете справочное (его перепишет TOCRM-77 при смене слага).
+            logger.warning(
+                "meta.json лендинга «%s» указывает слаг «%s» — использую "
+                "имя каталога",
+                self.slug,
+                stored_slug,
+            )
+
+        return LandingMeta(
+            slug=self.slug,
+            title=title,
+            template=template,
+            created_at=self._created_at(data.get("created_at")),
+        )
+
+    def write_meta(self, meta: LandingMeta) -> LandingMeta:
+        """Записывает мету атомарно; без времени — фиксирует текущий момент."""
+        created_at = meta.created_at or utcnow()
+        stored = replace(meta, slug=self.slug, created_at=created_at)
+        payload = {
+            "slug": stored.slug,
+            "title": stored.title,
+            "template": stored.template,
+            "created_at": created_at.isoformat(),
+        }
+        self._write_atomic(
+            self.meta_path,
+            json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+        )
+        return stored
+
+    def _created_at(self, raw: object) -> datetime:
+        """`created_at` из меты; нет или не разбирается — время файла."""
+        if isinstance(raw, str):
+            try:
+                return as_utc(datetime.fromisoformat(raw))
+            except ValueError:
+                pass
+        return self._meta_mtime()
+
+    def _meta_mtime(self) -> datetime:
+        """Время изменения `meta.json` в UTC — запасное «время создания»."""
+        try:
+            stamp = self.meta_path.stat().st_mtime
+        except OSError:
+            return utcnow()
+        return datetime.fromtimestamp(stamp, UTC)
+
+    def _broken_meta(self) -> LandingMeta | None:
+        """Мета по умолчанию для главного и `None` для курсового + WARNING."""
+        if self.slug == MAIN_SLUG:
+            logger.warning(
+                "meta.json главного лендинга повреждён — беру мету "
+                "по умолчанию"
+            )
+            return self.default_meta()
+        logger.warning(
+            "meta.json лендинга «%s» повреждён — запись пропущена", self.slug
+        )
+        return None
+
+    def _ensure_meta(self) -> None:
+        """Пишет `meta.json` главного лендинга при первой записи.
+
+        Курсовые лендинги получают мету при создании (`create_landing`):
+        дописывать её здесь значило бы придумывать название молча.
+        """
+        if self.slug != MAIN_SLUG or self.meta_path.is_file():
+            return
+        self.write_meta(self.default_meta())
+
     # --- Черновик ---------------------------------------------------------
 
     def has_draft(self) -> bool:
@@ -153,6 +324,7 @@ class LandingStorage:
 
     def save_draft(self, html: str) -> None:
         """Сохраняет черновик; каталог создаётся при первой записи."""
+        self._ensure_meta()
         self._write_atomic(self.draft_path, html.encode("utf-8"))
 
     # --- Публикация -------------------------------------------------------
@@ -172,6 +344,7 @@ class LandingStorage:
         """
         if not self.has_draft():
             return False
+        self._ensure_meta()
         if self.has_published():
             self._write_atomic(self.prev_path, self.index_path.read_bytes())
         self._write_atomic(self.index_path, self.draft_path.read_bytes())
@@ -225,11 +398,142 @@ class LandingStorage:
             tmp.unlink(missing_ok=True)
 
 
-def get_storage() -> LandingStorage:
-    """Хранилище по текущей настройке `LANDING_ROOT`.
+def _storage_root() -> Path:
+    """Текущий корень лендингов из настроек — разрешённый путь."""
+    return Path(settings.landing_root).expanduser().resolve()
+
+
+def migrate_legacy_layout(root: str | Path) -> None:
+    """Переносит файлы старой раскладки из корня в `main/`.
+
+    Ленивая миграция: вызывается при каждом обращении к хранилищу, но
+    выходит сразу, если в корне нет `draft.html`, `index.html` или
+    `index.prev.html`. Пустой корень не создаётся, повторный запуск ничего
+    не делает — так переживают параллельный старт воркеров и перезапуск.
+
+    `os.replace` внутри одного корня атомарен, поэтому промежуточного
+    состояния с двумя копиями нет; `FileNotFoundError` на источнике значит,
+    что файл уже перенёс параллельный воркер, и не считается ошибкой.
+    Конфликт (`main/<файл>` уже существует) не перезаписывает данные:
+    файл корня остаётся на месте, в лог идёт `WARNING`.
+    """
+    base = Path(root).expanduser().resolve()
+    sources = [
+        base / name for name in LEGACY_FILE_NAMES if (base / name).is_file()
+    ]
+    if not sources:
+        return
+
+    storage = LandingStorage(base, MAIN_SLUG)
+    storage.landing_dir.mkdir(parents=True, exist_ok=True)
+    for source in sources:
+        target = storage.landing_dir / source.name
+        if target.exists():
+            logger.warning(
+                "Миграция лендинга: %s уже есть в main/, файл в корне "
+                "оставлен на месте",
+                source.name,
+            )
+            continue
+        try:
+            os.replace(source, target)
+        except FileNotFoundError:
+            # Источник забрал параллельный воркер — это не ошибка.
+            continue
+        logger.info("Миграция лендинга: %s перенесён в main/", source.name)
+
+    # Мета пишется последней: иначе прерванная миграция выглядела бы
+    # завершённой.
+    if not storage.meta_path.exists():
+        storage.write_meta(storage.default_meta())
+
+
+def get_landing(slug: str) -> LandingMeta | None:
+    """Мета лендинга по слагу; `None` — лендинга нет.
+
+    Главный лендинг существует всегда и без каталога; для `assets`, `lp`,
+    неизвестных и невалидных имён лендинга нет.
+    """
+    if slug == MAIN_SLUG:
+        return LandingStorage(_storage_root(), MAIN_SLUG).read_meta()
+    if validate_slug(slug):
+        return None
+    return LandingStorage(_storage_root(), slug).read_meta()
+
+
+def list_landings() -> list[LandingMeta]:
+    """Перечень лендингов: главный первым, курсовые — от новых к старым.
+
+    Посторонние записи корня (`assets/`, скрытые имена с точки, файлы,
+    имена не по правилам слага) пропускаются молча; каталог с валидным
+    слагом без читаемой меты — с предупреждением (`read_meta`).
+    """
+    root = _storage_root()
+    main_meta = LandingStorage(root, MAIN_SLUG).read_meta()
+    courses: list[LandingMeta] = []
+    if root.is_dir():
+        for entry in root.iterdir():
+            name = entry.name
+            if (
+                not entry.is_dir()
+                or name.startswith(".")
+                or name in (MAIN_SLUG, LandingStorage.assets_dirname)
+                or validate_slug(name)
+            ):
+                continue
+            meta = LandingStorage(root, name).read_meta()
+            if meta is not None:
+                courses.append(meta)
+    # Стабильная сортировка: сначала по слагу, затем по времени создания —
+    # при равном времени порядок остаётся алфавитным.
+    courses.sort(key=lambda meta: meta.slug)
+    courses.sort(
+        key=lambda meta: meta.created_at or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
+    return [main_meta, *courses]
+
+
+def create_landing(slug: str, title: str, template: str) -> LandingMeta:
+    """Создаёт каталог и мету курсового лендинга; черновик не пишет.
+
+    Правила слага и названия проверяются повторно, у самой записи: сервис
+    вызывают и из формы TOCRM-74, и из тестов. `mkdir` без `exist_ok`
+    превращает гонку двух одновременных созданий в ту же ошибку «слаг
+    занят» вместо молчаливой перезаписи чужой меты.
+    """
+    errors = validate_slug(slug) + validate_title(title)
+    if errors:
+        raise ValueError(errors[0])
+
+    root = _storage_root()
+    landing_dir = root / slug
+    if landing_dir.exists():
+        raise ValueError(ERROR_SLUG_TAKEN)
+
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        landing_dir.mkdir(exist_ok=False)
+    except FileExistsError:
+        raise ValueError(ERROR_SLUG_TAKEN) from None
+
+    meta = LandingMeta(
+        slug=slug,
+        title=title.strip(),
+        template=template,
+        created_at=utcnow(),
+    )
+    return LandingStorage(root, slug).write_meta(meta)
+
+
+def get_storage(slug: str = MAIN_SLUG) -> LandingStorage:
+    """Хранилище лендинга по текущей настройке `LANDING_ROOT`.
 
     Создаётся на каждый вызов, а не кэшируется: объект дешёвый, а тесты и
     владелец сервера меняют `settings.landing_root` без перезапуска
-    процесса (в отличие от клиента S3 в модуле файлов).
+    процесса (в отличие от клиента S3 в модуле файлов). Перед сборкой
+    хранилища запускается ленивая миграция старой раскладки.
     """
-    return LandingStorage(settings.landing_root)
+    root = _storage_root()
+    migrate_legacy_layout(root)
+    return LandingStorage(root, slug)

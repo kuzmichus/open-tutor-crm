@@ -5,13 +5,28 @@
 `tmp_path`, как и в остальных тестах файловых хранилищ.
 """
 
+import json
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+
 import pytest
-from app.config import Settings
+from app.config import Settings, settings
+from app.landing.services.landing_meta import (
+    DEFAULT_TEMPLATE_ID,
+    MAIN_SLUG,
+    MAIN_TITLE,
+    LandingMeta,
+)
 from app.landing.services.storage import (
     ALLOWED_ASSET_EXTENSIONS,
+    ERROR_SLUG_TAKEN,
     LandingStorage,
+    create_landing,
+    get_landing,
     is_asset_name,
     is_valid_asset_content,
+    list_landings,
 )
 
 # --------------------------------------------------------------------------
@@ -42,12 +57,24 @@ def test_reads_do_not_create_root(tmp_path):
 
 
 def test_paths_live_under_root(tmp_path):
-    """Раскладка каталога: draft/index/index.prev и assets/."""
+    """Раскладка каталога: файлы главного в `main/`, ассеты в `assets/`."""
     storage = LandingStorage(tmp_path)
 
-    assert storage.draft_path == tmp_path / "draft.html"
-    assert storage.index_path == tmp_path / "index.html"
-    assert storage.prev_path == tmp_path / "index.prev.html"
+    assert storage.landing_dir == tmp_path / "main"
+    assert storage.draft_path == tmp_path / "main" / "draft.html"
+    assert storage.index_path == tmp_path / "main" / "index.html"
+    assert storage.prev_path == tmp_path / "main" / "index.prev.html"
+    assert storage.meta_path == tmp_path / "main" / "meta.json"
+    assert storage.assets_dir == tmp_path / "assets"
+
+
+def test_course_landing_paths_live_under_its_slug(tmp_path):
+    """Курсовой лендинг живёт в каталоге своего слага, ассеты — общие."""
+    storage = LandingStorage(tmp_path, "python-course")
+
+    assert storage.draft_path == tmp_path / "python-course" / "draft.html"
+    assert storage.index_path == tmp_path / "python-course" / "index.html"
+    assert storage.meta_path == tmp_path / "python-course" / "meta.json"
     assert storage.assets_dir == tmp_path / "assets"
 
 
@@ -78,12 +105,14 @@ def test_save_draft_overwrites_previous_version(tmp_path):
 
 
 def test_save_draft_leaves_no_temporary_files(tmp_path):
-    """Атомарная запись не оставляет временных файлов в корне."""
+    """Атомарная запись не оставляет временных файлов в каталоге лендинга."""
     storage = LandingStorage(tmp_path)
 
     storage.save_draft("<p>x</p>")
 
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["draft.html"]
+    names = sorted(path.name for path in storage.landing_dir.iterdir())
+    assert names == ["draft.html", "meta.json"]
+    assert all(not name.endswith(".tmp") for name in names)
 
 
 # --------------------------------------------------------------------------
@@ -327,6 +356,340 @@ def test_is_valid_asset_content_accepts_matching_files(filename, content):
 def test_is_valid_asset_content_rejects_foreign_files(filename, content):
     """Несовпадение сигнатуры, пустое тело и чужое расширение — отказ."""
     assert is_valid_asset_content(filename, content) is False
+
+
+# --------------------------------------------------------------------------
+# Мета лендинга
+# --------------------------------------------------------------------------
+
+@pytest.fixture()
+def landing_root(tmp_path, monkeypatch):
+    """Корень лендингов в настройках на время теста."""
+    root = tmp_path / "landing"
+    monkeypatch.setattr(settings, "landing_root", str(root))
+    return root
+
+
+def test_main_meta_default_without_catalog(tmp_path):
+    """Без `main/` главный лендинг получает мету по умолчанию."""
+    root = tmp_path / "landing"
+    storage = LandingStorage(root)
+
+    meta = storage.read_meta()
+
+    assert meta == LandingMeta(MAIN_SLUG, MAIN_TITLE, DEFAULT_TEMPLATE_ID, None)
+    assert not root.exists()
+
+
+def test_main_meta_written_on_first_draft(tmp_path):
+    """Первая запись создаёт `main/meta.json` с метой по умолчанию."""
+    storage = LandingStorage(tmp_path)
+
+    storage.save_draft("<p>x</p>")
+
+    raw = storage.meta_path.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    assert data["slug"] == MAIN_SLUG
+    assert data["title"] == MAIN_TITLE
+    assert data["template"] == DEFAULT_TEMPLATE_ID
+    assert datetime.fromisoformat(data["created_at"]).tzinfo is not None
+    # UTF-8 без экранирования: кириллица лежит как есть.
+    assert MAIN_TITLE in raw
+    assert "\\u" not in raw
+    assert storage.read_meta().created_at is not None
+
+
+def test_main_meta_written_on_first_publish(tmp_path):
+    """Публикация тоже фиксирует мету, даже если черновик положен руками."""
+    storage = LandingStorage(tmp_path)
+    storage.draft_path.parent.mkdir(parents=True)
+    storage.draft_path.write_text("ручной черновик", encoding="utf-8")
+
+    assert storage.publish() is True
+
+    assert storage.meta_path.is_file()
+
+
+def test_main_broken_meta_falls_back_with_warning(tmp_path, caplog):
+    """Повреждённая мета главного не роняет лендинг: мета по умолчанию."""
+    root = tmp_path / "landing"
+    storage = LandingStorage(root)
+    storage.landing_dir.mkdir(parents=True)
+    storage.meta_path.write_text("{не json", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="landing"):
+        meta = storage.read_meta()
+
+    assert meta == storage.default_meta()
+    assert "повреждён" in caplog.text
+
+
+def test_course_meta_written_utf8_and_read_back(tmp_path):
+    """Мета курсового пишется UTF-8 без экранирования и читается обратно."""
+    storage = LandingStorage(tmp_path, "python-course")
+    created = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+    storage.write_meta(
+        LandingMeta("python-course", "Курс Python", "course", created)
+    )
+
+    raw = storage.meta_path.read_text(encoding="utf-8")
+    assert "Курс Python" in raw
+    assert "\\u" not in raw
+    assert json.loads(raw)["created_at"] == "2026-01-02T03:04:05+00:00"
+    assert storage.read_meta() == LandingMeta(
+        "python-course", "Курс Python", "course", created
+    )
+
+
+def test_meta_slug_comes_from_directory_with_warning(tmp_path, caplog):
+    """Имя каталога побеждает расходящийся `slug` из меты + WARNING."""
+    storage = LandingStorage(tmp_path, "python-course")
+    storage.landing_dir.mkdir(parents=True)
+    storage.meta_path.write_text(
+        json.dumps(
+            {
+                "slug": "other",
+                "title": "Курс",
+                "template": "course",
+                "created_at": "2026-01-01T00:00:00+00:00",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.WARNING, logger="landing"):
+        meta = storage.read_meta()
+
+    assert meta is not None
+    assert meta.slug == "python-course"
+    assert "other" in caplog.text
+
+
+@pytest.mark.parametrize("created_at", [None, "не дата"], ids=["missing", "bad"])
+def test_meta_created_at_falls_back_to_file_mtime(tmp_path, created_at):
+    """Без разборного `created_at` время берётся из mtime файла меты."""
+    storage = LandingStorage(tmp_path, "python-course")
+    storage.landing_dir.mkdir(parents=True)
+    payload = {"slug": "python-course", "title": "Курс", "template": "course"}
+    if created_at is not None:
+        payload["created_at"] = created_at
+    storage.meta_path.write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+
+    meta = storage.read_meta()
+
+    assert meta is not None
+    assert meta.created_at == datetime.fromtimestamp(
+        storage.meta_path.stat().st_mtime, UTC
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [None, "{не json", "[]", '{"title": "", "template": "course"}'],
+    ids=["missing", "bad-json", "not-object", "empty-title"],
+)
+def test_course_invalid_meta_means_no_landing(tmp_path, caplog, payload):
+    """Курсовой без валидной меты — `None`, WARNING, файлы не трогаются."""
+    storage = LandingStorage(tmp_path, "python-course")
+    storage.save_draft("черновик")
+    if payload is not None:
+        storage.meta_path.write_text(payload, encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="landing"):
+        meta = storage.read_meta()
+
+    assert meta is None
+    assert caplog.text
+    assert storage.read_draft_html() == "черновик"
+
+
+# --------------------------------------------------------------------------
+# Независимость лендингов
+# --------------------------------------------------------------------------
+
+def test_publish_and_unpublish_do_not_touch_other_landings(tmp_path):
+    """Публикация и снятие курсового не задевают главный лендинг."""
+    main = LandingStorage(tmp_path)
+    course = LandingStorage(tmp_path, "python-course")
+    main.save_draft("главная")
+    course.save_draft("курс")
+
+    main.publish()
+    course.publish()
+    course.unpublish()
+
+    assert main.has_published() is True
+    assert main.index_path.read_text(encoding="utf-8") == "главная"
+    assert course.has_published() is False
+    assert course.read_draft_html() == "курс"
+    assert not course.prev_path.exists()
+
+
+def test_assets_are_a_shared_pool(tmp_path):
+    """Картинки любого лендинга лежат в `root/assets` и видны всем."""
+    main = LandingStorage(tmp_path)
+    course = LandingStorage(tmp_path, "python-course")
+
+    first = main.save_asset("a.png", b"\x89PNG")
+    second = course.save_asset("b.jpg", b"\xff\xd8\xff")
+
+    assert (tmp_path / "assets" / first).is_file()
+    assert (tmp_path / "assets" / second).is_file()
+    assert not (tmp_path / "main" / "assets").exists()
+    assert not (tmp_path / "python-course" / "assets").exists()
+    assert main.list_assets() == sorted([first, second])
+    assert course.list_assets() == sorted([first, second])
+
+
+# --------------------------------------------------------------------------
+# Создание и перечень лендингов
+# --------------------------------------------------------------------------
+
+def test_create_landing_creates_only_catalog_and_meta(landing_root):
+    """Создание пишет каталог и мету, черновика и публикации нет."""
+    meta = create_landing("python-course", "  Курс Python  ", "course")
+
+    assert landing_root.joinpath("python-course").is_dir()
+    assert meta.slug == "python-course"
+    assert meta.title == "Курс Python"
+    assert meta.template == "course"
+    assert meta.created_at is not None
+    storage = LandingStorage(landing_root, "python-course")
+    assert storage.meta_path.is_file()
+    assert storage.read_meta() == meta
+    assert storage.has_draft() is False
+    assert storage.has_published() is False
+
+
+def test_create_landing_rejects_taken_slug(landing_root, caplog):
+    """Занятый слаг — `ValueError`, мета первого лендинга не меняется."""
+    create_landing("python-course", "Первый", "course")
+    storage = LandingStorage(landing_root, "python-course")
+    before = storage.meta_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        create_landing("python-course", "Второй", "other")
+
+    assert storage.meta_path.read_text(encoding="utf-8") == before
+
+
+def test_create_landing_rejects_occupied_directory_without_meta(landing_root):
+    """Существующий каталог без меты тоже занимает слаг."""
+    landing_root.mkdir(parents=True)
+    (landing_root / "python-course").mkdir()
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        create_landing("python-course", "Курс", "course")
+
+
+@pytest.mark.parametrize(
+    ("slug", "title"),
+    [
+        ("main", "Курс"),
+        ("assets", "Курс"),
+        ("lp", "Курс"),
+        ("Python", "Курс"),
+        ("ab", "Курс"),
+        ("python-course", "   "),
+        ("python-course", "x" * 101),
+    ],
+    ids=[
+        "reserved-main",
+        "reserved-assets",
+        "reserved-lp",
+        "uppercase",
+        "too-short",
+        "empty-title",
+        "long-title",
+    ],
+)
+def test_create_landing_rejects_invalid_data(landing_root, slug, title):
+    """Невалидные слаг или название — `ValueError`, на диске ничего нет."""
+    with pytest.raises(ValueError):
+        create_landing(slug, title, "course")
+
+    assert not landing_root.exists()
+
+
+def test_list_landings_orders_main_then_newest_first(landing_root):
+    """Перечень: главный, затем курсовые от новых к старым."""
+    create_landing("first-course", "Первый", "course")
+    create_landing("second-course", "Второй", "course")
+    LandingStorage(landing_root, "first-course").write_meta(
+        LandingMeta(
+            "first-course", "Первый", "course", datetime(2026, 1, 1, tzinfo=UTC)
+        )
+    )
+    LandingStorage(landing_root, "second-course").write_meta(
+        LandingMeta(
+            "second-course",
+            "Второй",
+            "course",
+            datetime(2026, 1, 2, tzinfo=UTC),
+        )
+    )
+
+    slugs = [meta.slug for meta in list_landings()]
+
+    assert slugs == [MAIN_SLUG, "second-course", "first-course"]
+
+
+def test_list_landings_breaks_ties_by_slug(landing_root):
+    """При равном времени создания порядок алфавитный по слагу."""
+    create_landing("zeta-course", "Зета", "course")
+    create_landing("alpha-course", "Альфа", "course")
+    same_time = datetime(2026, 1, 1, tzinfo=UTC)
+    for slug in ("zeta-course", "alpha-course"):
+        LandingStorage(landing_root, slug).write_meta(
+            LandingMeta(slug, slug, "course", same_time)
+        )
+
+    slugs = [meta.slug for meta in list_landings()]
+
+    assert slugs == [MAIN_SLUG, "alpha-course", "zeta-course"]
+
+
+def test_list_landings_skips_foreign_entries(landing_root, caplog):
+    """Скрытые, файлы, assets, невалидные имена и битые меты пропускаются."""
+    landing_root.mkdir(parents=True)
+    (landing_root / ".tmp").mkdir()
+    (landing_root / "notes.txt").write_text("x", encoding="utf-8")
+    (landing_root / "Bad_Name").mkdir()
+    (landing_root / "assets").mkdir()
+    (landing_root / "broken").mkdir()
+    create_landing("python-course", "Курс", "course")
+
+    with caplog.at_level(logging.WARNING, logger="landing"):
+        slugs = [meta.slug for meta in list_landings()]
+
+    assert slugs == [MAIN_SLUG, "python-course"]
+    assert "broken" in caplog.text
+
+
+def test_list_landings_on_empty_root_returns_only_main(landing_root):
+    """Пустой корень — только главный, каталог не создаётся."""
+    metas = list_landings()
+
+    assert [meta.slug for meta in metas] == [MAIN_SLUG]
+    assert metas[0].title == MAIN_TITLE
+    assert not landing_root.exists()
+
+
+def test_get_landing_returns_meta_or_none(landing_root):
+    """`get_landing` знает главный, созданный курсовой и не знает чужих."""
+    assert get_landing(MAIN_SLUG).title == MAIN_TITLE
+    assert get_landing("unknown-course") is None
+    assert get_landing("Python") is None
+    assert get_landing("assets") is None
+    assert get_landing("lp") is None
+
+    created = create_landing("python-course", "Курс", "course")
+
+    assert get_landing("python-course") == created
 
 
 # --------------------------------------------------------------------------

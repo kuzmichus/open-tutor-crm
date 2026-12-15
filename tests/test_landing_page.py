@@ -87,8 +87,8 @@ def test_routes_are_not_found_in_multi_mode(client, tutor_factory, landing_root)
     ):
         assert client.post(url).status_code == 404, url
     # Ничего не создано на диске.
-    assert not (landing_root / "draft.html").exists()
-    assert not (landing_root / "index.html").exists()
+    assert not (landing_root / "main" / "draft.html").exists()
+    assert not (landing_root / "main" / "index.html").exists()
 
 
 def test_two_tutors_do_not_unlock_landing_in_multi_mode(
@@ -115,7 +115,7 @@ def test_empty_state_shows_create_button(client, owner, landing_root):
     assert "Создать черновик" in page
     assert "Предпросмотр" not in page
     assert "Опубликовать" not in page
-    assert not (landing_root / "draft.html").exists()
+    assert not (landing_root / "main" / "draft.html").exists()
 
 
 def test_publish_without_draft_does_nothing(client, owner, landing_root):
@@ -124,7 +124,7 @@ def test_publish_without_draft_does_nothing(client, owner, landing_root):
 
     assert response.status_code == 303
     assert response.headers["location"] == "/tutor/landing?status=no-draft"
-    assert not (landing_root / "index.html").exists()
+    assert not (landing_root / "main" / "index.html").exists()
 
 
 # --------------------------------------------------------------------------
@@ -139,7 +139,7 @@ def test_reset_creates_draft_from_profile(client, owner, landing_root):
     assert response.status_code == 303
     assert response.headers["location"] == "/tutor/landing?status=reset"
 
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
     assert "Анна Иванова" in draft
     assert "математике" in draft
     assert "Готовлю к экзаменам" in draft
@@ -153,7 +153,7 @@ def test_reset_creates_draft_from_profile(client, owner, landing_root):
 def test_template_has_all_sections_and_demo_content(client, owner, landing_root):
     """Структура по ТЗ: все 8 секций в порядке, демо-набор заполнен."""
     client.post("/tutor/landing/reset")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     # Порядок секций: hero, услуги и цены, обо мне, образование, отзывы,
     # шаги, FAQ, запись.
@@ -196,7 +196,7 @@ def test_template_has_all_sections_and_demo_content(client, owner, landing_root)
 def test_template_has_login_entries_and_no_external_assets(client, owner, landing_root):
     """В шаблоне есть точки входа, локальные скрипты и нет CDN/app.css."""
     client.post("/tutor/landing/reset")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     assert 'href="/student/login" data-auth="student"' in draft
     assert 'href="/parent/login" data-auth="parent"' in draft
@@ -222,7 +222,7 @@ def test_empty_profile_fields_do_not_render_sections(client, tutor_factory, land
     _login(client)
 
     client.post("/tutor/landing/reset")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     assert 'id="about"' not in draft  # нет ни «О себе», ни опыта
     assert "Опыт работы" not in draft
@@ -246,7 +246,7 @@ def test_profile_fields_are_escaped(client, tutor_factory, landing_root, single_
     _login(client)
 
     client.post("/tutor/landing/reset")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     assert "<script>alert(1)</script>" not in draft
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in draft
@@ -295,13 +295,13 @@ def test_preview_serves_draft(client, owner, landing_root):
 def test_publish_makes_page_public(client, owner, landing_root):
     """Публикация копирует черновик в `index.html`, и `/` отдаёт страницу."""
     client.post("/tutor/landing/reset")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     response = client.post("/tutor/landing/publish", follow_redirects=False)
 
     assert response.status_code == 303
     assert response.headers["location"] == "/tutor/landing?status=published"
-    assert (landing_root / "index.html").read_text(encoding="utf-8") == draft
+    assert (landing_root / "main" / "index.html").read_text(encoding="utf-8") == draft
 
     root = client.get("/", follow_redirects=False)
     assert root.status_code == 200
@@ -316,15 +316,15 @@ def test_second_publish_writes_backup(client, owner, landing_root):
     """Повторная публикация кладёт прошлую версию в `index.prev.html`."""
     client.post("/tutor/landing/reset")
     client.post("/tutor/landing/publish")
-    first = (landing_root / "index.html").read_text(encoding="utf-8")
+    first = (landing_root / "main" / "index.html").read_text(encoding="utf-8")
 
     LandingStorage(landing_root).save_draft("<html><body>Вторая версия</body></html>")
     client.post("/tutor/landing/publish")
 
-    assert (landing_root / "index.html").read_text(encoding="utf-8") == (
+    assert (landing_root / "main" / "index.html").read_text(encoding="utf-8") == (
         "<html><body>Вторая версия</body></html>"
     )
-    assert (landing_root / "index.prev.html").read_text(encoding="utf-8") == first
+    assert (landing_root / "main" / "index.prev.html").read_text(encoding="utf-8") == first
 
 
 def test_unpublish_removes_page_but_keeps_draft_and_backup(
@@ -334,16 +334,16 @@ def test_unpublish_removes_page_but_keeps_draft_and_backup(
     client.post("/tutor/landing/reset")
     client.post("/tutor/landing/publish")
     client.post("/tutor/landing/publish")
-    prev = (landing_root / "index.prev.html").read_text(encoding="utf-8")
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    prev = (landing_root / "main" / "index.prev.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
 
     response = client.post("/tutor/landing/unpublish", follow_redirects=False)
 
     assert response.status_code == 303
     assert response.headers["location"] == "/tutor/landing?status=unpublished"
-    assert not (landing_root / "index.html").exists()
-    assert (landing_root / "draft.html").read_text(encoding="utf-8") == draft
-    assert (landing_root / "index.prev.html").read_text(encoding="utf-8") == prev
+    assert not (landing_root / "main" / "index.html").exists()
+    assert (landing_root / "main" / "draft.html").read_text(encoding="utf-8") == draft
+    assert (landing_root / "main" / "index.prev.html").read_text(encoding="utf-8") == prev
 
     root = client.get("/", follow_redirects=False)
     assert root.status_code == 303
