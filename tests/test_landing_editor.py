@@ -101,7 +101,7 @@ def test_editor_requires_login(client, landing_root, single_mode):
 
     assert response.status_code == 303
     assert response.headers["location"] == "/tutor/login"
-    assert not (landing_root / "draft.html").exists()
+    assert not (landing_root / "main" / "draft.html").exists()
 
 
 def test_editor_is_not_found_in_multi_mode(client, tutor_factory, landing_root):
@@ -115,7 +115,7 @@ def test_editor_is_not_found_in_multi_mode(client, tutor_factory, landing_root):
         json={"html": "<div>Новый</div>", "css": ".x{color:red}"},
     )
     assert response.status_code == 404
-    assert not (landing_root / "draft.html").exists()
+    assert not (landing_root / "main" / "draft.html").exists()
 
 
 # --------------------------------------------------------------------------
@@ -128,7 +128,7 @@ def test_editor_creates_missing_draft(client, owner, landing_root):
     response = client.get("/tutor/landing/editor")
 
     assert response.status_code == 200
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
     assert "Анна Иванова" in draft
     assert "hero__title" in draft
     assert response.headers["cache-control"] == "no-store"
@@ -224,7 +224,7 @@ def test_save_writes_full_document(client, owner, landing_root):
     assert response.json()["message"] == "Сохранено"
     assert response.headers["cache-control"] == "no-store"
 
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
     assert '<div class="x">Новый</div>' in draft
     assert "<style>.x{color:red}</style>" in draft
     assert '<meta charset="utf-8">' in draft
@@ -261,7 +261,7 @@ def test_save_without_draft_uses_default_title(client, owner, landing_root):
         json={"html": "<p>Новое</p>", "css": ""},
     )
 
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
     assert "<title>Анна Иванова — репетитор</title>" in draft
 
 
@@ -277,7 +277,7 @@ def test_save_is_idempotent_for_runtime_scripts(client, owner, landing_root):
         },
     )
 
-    draft = (landing_root / "draft.html").read_text(encoding="utf-8")
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
     assert draft.count("landing-auth.js") == 1
     assert draft.count("landing-effects.js") == 1
 
