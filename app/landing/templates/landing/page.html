@@ -70,6 +70,19 @@
                             <span class="landing-row__address">/</span>
                             <span class="landing-row__date">{{ main.meta.created_at | landing_date }}</span>
                         </p>
+                        <p class="landing-row__desc">
+                            {% if main.status == 'published' %}
+                            Страница открывается на главной сайта. Черновик можно
+                            править дальше и опубликовать заново.
+                            {% elif main.status == 'draft' %}
+                            Черновик готов к публикации, но на главной пока ничего
+                            нет. Откройте предпросмотр, чтобы проверить страницу.
+                            {% else %}
+                            Страница ещё не создана. Создайте черновик из профиля —
+                            имя, предмет, «О себе», ставка и телефон подставятся
+                            автоматически.
+                            {% endif %}
+                        </p>
                     </div>
 
                     <div class="landing-row__actions">

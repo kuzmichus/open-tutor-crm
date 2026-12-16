@@ -201,6 +201,9 @@ def test_template_has_login_entries_and_no_external_assets(client, owner, landin
     assert 'href="/student/login" data-auth="student"' in draft
     assert 'href="/parent/login" data-auth="parent"' in draft
     assert 'href="/tutor/login" data-auth="tutor"' in draft
+    # Скрытый дубль входа остаётся в DOM после подмены ссылки активной
+    # сессией репетитора.
+    assert 'href="/tutor/login" hidden' in draft
     assert '<script src="/static/landing-auth.js" defer></script>' in draft
     assert '<script src="/static/landing-effects.js"></script>' in draft
     assert "styles.css" not in draft

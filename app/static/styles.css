@@ -10764,6 +10764,11 @@
     white-space: nowrap;
   }
 
+  .landing-row__desc {
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+  }
+
   .landing-row__actions {
     display: flex;
     align-items: center;

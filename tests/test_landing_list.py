@@ -106,6 +106,7 @@ def test_empty_state_shows_main_and_empty_courses_text(client, owner):
     assert "Курсовых лендингов пока нет" in page
     assert page.count("Создать лендинг") == 1
     assert "Создать черновик" in page
+    assert "Страница ещё не создана" in page
     assert "Предпросмотр" not in page
     assert "Опубликовать" not in page
     # У главного ещё нет записи — дата пустая, выводится прочерк.
@@ -131,6 +132,7 @@ def test_main_landing_has_all_actions_and_badge(client, owner, landing_root):
     assert "Снять с публикации" in main_row
     assert "Редактировать" in main_row
     assert "Вернуть шаблон" in main_row
+    assert "открывается на главной" in main_row
     assert "Создать лендинг" in page
     assert page.count("Создать лендинг") == 1
 
@@ -158,6 +160,26 @@ def test_main_landing_date_appears_after_first_record(client, owner):
     main_row = re.findall(
         r'<article class="landing-row">(.*?)</article>', page, flags=re.S
     )[0]
+    assert "—" not in main_row
+    assert re.search(r"\b\d{2}\.\d{2}\.\d{4}\b", main_row)
+
+
+def test_first_open_migrates_legacy_layout_before_reading_list(
+    client, owner, landing_root
+):
+    """Первое открытие списка на старой раскладке уже показывает дату."""
+    landing_root.mkdir()
+    (landing_root / "draft.html").write_text(
+        "<html><body>Старый черновик</body></html>", encoding="utf-8"
+    )
+
+    page = _page_html(client)
+    main_row = re.findall(
+        r'<article class="landing-row">(.*?)</article>', page, flags=re.S
+    )[0]
+
+    assert (landing_root / "main" / "draft.html").is_file()
+    assert (landing_root / "main" / "meta.json").is_file()
     assert "—" not in main_row
     assert re.search(r"\b\d{2}\.\d{2}\.\d{4}\b", main_row)
 

@@ -105,6 +105,10 @@ def landing_page(
     _ensure_landing_enabled()
     tutor = _tutor_or_login(db, tutor_id)
 
+    # Ленивая миграция старой раскладки должна пройти до чтения перечня:
+    # иначе мета главного прочитается без created_at, а файлы перенесутся
+    # уже внутри _landing_item() — и дата на первом открытии пропадёт.
+    get_storage()
     landings = list_landings()
     items = [_landing_item(meta) for meta in landings]
     main_item = items[0]
