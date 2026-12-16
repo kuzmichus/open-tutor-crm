@@ -266,7 +266,7 @@ def test_sidebar_has_landing_link_in_single_mode(client, monkeypatch):
 
     response = client.get("/tutor/landing")
     assert response.status_code == 200
-    assert "<h1>Лендинг</h1>" in response.text
+    assert "<h1>Лендинги</h1>" in response.text
     assert "nav-item nav-item--active" in response.text
 
 
