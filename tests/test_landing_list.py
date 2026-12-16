@@ -135,6 +135,20 @@ def test_main_landing_has_all_actions_and_badge(client, owner, landing_root):
     assert page.count("Создать лендинг") == 1
 
 
+def test_draft_state_hides_editor_link(client, owner):
+    """В состоянии черновика ссылки на редактор на странице нет."""
+    client.post("/tutor/landing/reset")
+
+    page = _page_html(client)
+    main_row = re.findall(
+        r'<article class="landing-row">(.*?)</article>', page, flags=re.S
+    )[0]
+
+    assert "Черновик" in main_row
+    assert 'href="/tutor/landing/editor"' not in page
+    assert "Редактировать" not in page
+
+
 def test_main_landing_date_appears_after_first_record(client, owner):
     """После первой записи у главного появляется дата в формате ДД.ММ.ГГГГ."""
     _page_html(client)

@@ -99,10 +99,12 @@
                         </form>
                         {% endif %}
 
+                        {% if main.status != 'draft' %}
                         <a class="btn btn--outline" href="/tutor/landing/editor">
                             <i data-lucide="pencil"></i>
                             Редактировать
                         </a>
+                        {% endif %}
 
                         {% if main.has_draft %}
                         {# «Вернуть шаблон» перезаписывает правки — двухшаговое
