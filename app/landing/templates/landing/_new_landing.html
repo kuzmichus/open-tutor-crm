@@ -1,0 +1,84 @@
+{# Модалка «Создать лендинг» (`GET /tutor/landing/new`).
+
+   Контекст: form (title, slug, template), template_options, errors, action.
+   Слаг вводится вручную, без автогенерации; префикс адреса «…/» перед
+   полем неизменяемый. Полей контента нет — черновик рендерит сервер. #}
+<div class="modal-root"
+     x-data="{ open: true }"
+     x-show="open"
+     x-cloak
+     @keydown.escape.window="open = false">
+    <div class="modal-overlay" @click="open = false"></div>
+
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="landing-form-title">
+        <div class="modal-header">
+            <div>
+                <h2 id="landing-form-title">Создать лендинг</h2>
+                <p class="modal-subtitle">Курсовая страница из шаблона</p>
+            </div>
+            <button class="btn btn--ghost btn--icon" type="button"
+                    @click="open = false" aria-label="Закрыть">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+
+        <form class="modal-form"
+              method="post"
+              action="{{ action }}"
+              hx-post="{{ action }}"
+              hx-target="#modal"
+              hx-swap="innerHTML">
+            <div class="modal-body">
+                {% if errors %}
+                <div class="error" role="alert">
+                    <ul>
+                        {% for message in errors %}
+                        <li>{{ message }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                <div class="field">
+                    <label class="label" for="landing-title">Название *</label>
+                    <input class="input" id="landing-title" type="text"
+                           name="title" value="{{ form.title }}"
+                           required maxlength="100" autocomplete="off">
+                </div>
+
+                <div class="field">
+                    <label class="label" for="landing-slug">Слаг *</label>
+                    <div class="landing-slug">
+                        <span class="landing-slug__prefix" aria-hidden="true">…/</span>
+                        <input class="input landing-slug__input" id="landing-slug"
+                               type="text" name="slug" value="{{ form.slug }}"
+                               required minlength="3" maxlength="50"
+                               pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]"
+                               autocomplete="off" spellcheck="false">
+                    </div>
+                    <p class="landing-form__hint">
+                        Адрес страницы: /lp/&lt;слаг&gt;. Строчная латиница,
+                        цифры и дефис, от 3 до 50 символов.
+                    </p>
+                </div>
+
+                <div class="field">
+                    <label class="label" for="landing-template">Шаблон *</label>
+                    <select class="input" id="landing-template" name="template">
+                        {% for option in template_options %}
+                        <option value="{{ option.id }}"
+                                {% if option.id == form.template %}selected{% endif %}>
+                            {{ option.label }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn btn--ghost" type="button" @click="open = false">Отмена</button>
+                <button class="btn btn--primary" type="submit">Создать</button>
+            </div>
+        </form>
+    </div>
+</div>

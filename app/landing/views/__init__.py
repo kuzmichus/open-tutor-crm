@@ -10,11 +10,21 @@
 
 from fastapi import APIRouter
 
-from app.landing.views import assets, editor, page, public_page
+from app.landing.views import (
+    assets,
+    create_landing,
+    editor,
+    new_landing,
+    page,
+    public_page,
+)
 
 router = APIRouter()
 
 router.include_router(assets.router)
 router.include_router(public_page.router)
+# Статический `/tutor/landing/new` — до маршрутов с параметрами.
+router.include_router(new_landing.router)
+router.include_router(create_landing.router)
 router.include_router(page.router)
 router.include_router(editor.router)

@@ -1,9 +1,10 @@
-"""Управляющая страница лендинга: статус, предпросмотр и действия.
+"""Управляющая страница лендинга: единый список и действия главного лендинга.
 
 `GET /tutor/landing` — единственная точка входа репетитора в лендинг.
-Страница показывает состояние (опубликован / черновик / пусто), открывает
-предпросмотр черновика и выполняет действия: опубликовать, снять с
-публикации, вернуть шаблон из профиля.
+Страница показывает заголовок «Лендинги» и один список: первой строкой
+главный лендинг с бейджем «главная» и прежними действиями (предпросмотр,
+публикация, снятие с публикации, редактор, вернуть шаблон / создать
+черновик), ниже — курсовые лендинги от новых к старым.
 
 Фича доступна только в сингл-режиме: каждый роут начинается с
 `_ensure_landing_enabled()` и в мульти-режиме отвечает 404 — до любого
@@ -13,7 +14,8 @@
 `tutor_id` берётся только из сессии (`require_tutor_id`), поэтому чужие
 данные в шаблон и на диск не попадают. Полноэкранный редактор живёт в
 отдельном роутере (`app/landing/views/editor.py`), кнопка «Редактировать»
-ведёт на `/tutor/landing/editor`.
+ведёт на `/tutor/landing/editor`, а форма создания курсового лендинга —
+в `new_landing.py` / `create_landing.py`.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -23,7 +25,8 @@ from sqlalchemy.orm import Session
 from app.common.access import LoginRequired, require_tutor_id
 from app.database import get_db
 from app.landing.services.access import landing_enabled
-from app.landing.services.storage import get_storage
+from app.landing.services.landing_meta import MAIN_SLUG, LandingMeta
+from app.landing.services.storage import get_storage, list_landings
 from app.landing.services.template import (
     STATUS_PUBLISHED,
     page_state,
@@ -63,19 +66,54 @@ def _tutor_or_login(db: Session, tutor_id: str) -> Tutor:
     return tutor
 
 
+def _landing_item(meta: LandingMeta) -> dict:
+    """Строка списка лендингов: мета, состояние и публичный адрес."""
+    state = page_state(get_storage(meta.slug))
+    return {
+        "meta": meta,
+        "status": state["status"],
+        "published": state["published"],
+        "has_draft": state["has_draft"],
+        "url": f"/lp/{meta.slug}",
+        "is_main": meta.slug == MAIN_SLUG,
+    }
+
+
+def _created_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
+    """Плашка создания только для слага, который есть среди курсовых."""
+    if status != "created":
+        return _STATUS_MESSAGES.get(status, "")
+    if not slug:
+        return ""
+    course_slugs = {
+        meta.slug for meta in landings if meta.slug != MAIN_SLUG
+    }
+    if slug not in course_slugs:
+        return ""
+    return f"Лендинг создан: /lp/{slug}"
+
+
 @router.get(LANDING_URL, response_class=HTMLResponse)
 def landing_page(
     request: Request,
     status: str = "",
+    slug: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> HTMLResponse:
-    """Страница управления лендингом: состояние и действия."""
+    """Страница управления: список лендингов и плашка после действия."""
     _ensure_landing_enabled()
     tutor = _tutor_or_login(db, tutor_id)
 
-    state = page_state(get_storage())
-    message = _STATUS_MESSAGES.get(status, "")
+    # Ленивая миграция старой раскладки должна пройти до чтения перечня:
+    # иначе мета главного прочитается без created_at, а файлы перенесутся
+    # уже внутри _landing_item() — и дата на первом открытии пропадёт.
+    get_storage()
+    landings = list_landings()
+    items = [_landing_item(meta) for meta in landings]
+    main_item = items[0]
+    course_items = items[1:]
+    message = _created_message(status, slug, landings)
 
     return templates.TemplateResponse(
         request,
@@ -85,7 +123,8 @@ def landing_page(
             "user_name": tutor.name,
             "user_role": "Владелец",
             "tutor": tutor,
-            "page": state,
+            "main": main_item,
+            "courses": course_items,
             "message": message,
             "message_is_error": status in _ERROR_STATUSES,
         },
