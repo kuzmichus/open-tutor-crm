@@ -20,10 +20,12 @@ from app.config import settings
 from app.landing.services.blocks import (
     BLOCK_CATEGORIES,
     CATEGORY_BASIC,
+    CATEGORY_COURSE,
     CATEGORY_LANDING,
     CATEGORY_LAYOUT,
     landing_blocks,
 )
+from app.landing.services.storage import LandingStorage
 
 PASSWORD = "Секретный-Пароль-1"
 EMAIL = "landing-blocks@example.com"
@@ -68,6 +70,17 @@ def owner(client, tutor_factory, landing_root, single_mode):
     )
     _login(client)
     return tutor_id
+
+
+def _draft_payload(response):
+    """Достаёт JSON черновика из `<script id="landing-draft">`."""
+    match = re.search(
+        r'<script type="application/json" id="landing-draft">(.*?)</script>',
+        response.text,
+        re.DOTALL,
+    )
+    assert match is not None, "JSON черновика не найден в странице редактора"
+    return json.loads(match.group(1))
 
 
 def _blocks_payload(response):
@@ -143,12 +156,170 @@ def test_blocks_use_only_known_categories():
 
 
 def test_blocks_are_grouped_into_categories():
-    """Секции лендинга, простые элементы и раскладка лежат в своих группах."""
+    """Секции лендинга, курсовые блоки, простые элементы и раскладка — в своих группах."""
     by_id = {block["id"]: block for block in landing_blocks("/s/tutor-id")}
 
     assert by_id["hero"]["category"] == CATEGORY_LANDING
     assert by_id["text"]["category"] == CATEGORY_BASIC
     assert by_id["column2"]["category"] == CATEGORY_LAYOUT
+    assert list(BLOCK_CATEGORIES) == [
+        CATEGORY_LANDING,
+        CATEGORY_COURSE,
+        CATEGORY_BASIC,
+        CATEGORY_LAYOUT,
+    ]
+
+
+COURSE_BLOCK_IDS = (
+    "course-about",
+    "course-program",
+    "course-pricing",
+    "course-teacher",
+    "course-reviews",
+)
+
+
+def test_course_blocks_registered_in_order_after_landing():
+    """Пять курсовых блоков идут после блоков лендинга и перед базовыми."""
+    blocks = landing_blocks("/s/tutor-id")
+    ids = [block["id"] for block in blocks]
+    by_id = {block["id"]: block for block in blocks}
+
+    assert [block_id for block_id in ids if block_id.startswith("course-")] == list(
+        COURSE_BLOCK_IDS
+    )
+    for block_id in COURSE_BLOCK_IDS:
+        assert by_id[block_id]["category"] == CATEGORY_COURSE
+
+    course_indices = [ids.index(block_id) for block_id in COURSE_BLOCK_IDS]
+    assert max(ids.index(block_id) for block_id in ids if by_id[block_id]["category"] == CATEGORY_LANDING) < min(course_indices)
+    assert min(ids.index(block_id) for block_id in ids if by_id[block_id]["category"] == CATEGORY_BASIC) > max(course_indices)
+
+
+def test_course_blocks_are_available_for_every_landing():
+    """Набор блоков не фильтруется по типу лендинга и подставляет cta_url."""
+    for cta_url in ("/s/first-tutor", "/s/second-tutor"):
+        blocks = {block["id"]: block for block in landing_blocks(cta_url)}
+        for block_id in COURSE_BLOCK_IDS:
+            assert block_id in blocks, block_id
+            assert f'href="{cta_url}"' in blocks[block_id]["content"], block_id
+
+
+def test_course_blocks_markup_follows_default_page_layout():
+    """Курсовые блоки повторяют раскладку секций шаблона и имеют уникальные якоря."""
+    blocks = {block["id"]: block for block in landing_blocks("/s/tutor-id")}
+    contents = {block_id: blocks[block_id]["content"] for block_id in COURSE_BLOCK_IDS}
+
+    anchors = [f'id="{block_id}"' for block_id in COURSE_BLOCK_IDS]
+    for block_id in COURSE_BLOCK_IDS:
+        content = contents[block_id]
+        assert anchors[COURSE_BLOCK_IDS.index(block_id)] in content
+        assert f'aria-labelledby="{block_id}-title"' in content
+        assert "data-lucide" not in content
+        assert "<style" not in content
+        assert "style=" not in content
+
+    for block_id in ("course-about", "course-program", "course-pricing", "course-teacher"):
+        assert "<svg" in contents[block_id], block_id
+
+    about = contents["course-about"]
+    assert "section__head" in about
+    assert "section__lead" in about
+    assert about.count('class="education__item"') == 4
+
+    program = contents["course-program"]
+    assert '<ol class="steps">' in program
+    assert program.count('<li class="step">') == 5
+    for class_name in ("step__icon", "step__title", "step__text"):
+        assert program.count(class_name) >= 5
+
+    pricing = contents["course-pricing"]
+    assert 'class="pricing"' in pricing
+    # Средняя карточка — популярная, с бейджем.
+    plans = re.findall(r'<article class="plan[^"]*"', pricing)
+    assert len(plans) == 3
+    assert plans[1] == '<article class="plan plan--popular"'
+    assert 'class="plan__badge"' in pricing
+
+    teacher = contents["course-teacher"]
+    assert 'class="about"' in teacher
+    assert 'class="about__media"' in teacher
+    assert "Фото преподавателя" in teacher
+    assert "data-landing-image" not in teacher
+    assert "section__text" in teacher
+    assert "section__meta" in teacher
+
+    reviews = contents["course-reviews"]
+    assert 'class="reviews"' in reviews
+    assert reviews.count('<figure class="review">') == 3
+    for class_name in (
+        "review__quote",
+        "review__author",
+        "review__avatar",
+        "review__name",
+        "review__result",
+    ):
+        assert reviews.count(class_name) >= 3
+
+
+def test_course_blocks_cta_links_to_tutor_public_page():
+    """CTA есть в каждом курсовом блоке, в тарифах — в каждой карточке."""
+    blocks = {block["id"]: block for block in landing_blocks("/s/tutor-id")}
+
+    for block_id in COURSE_BLOCK_IDS:
+        assert 'href="/s/tutor-id"' in blocks[block_id]["content"], block_id
+    assert blocks["course-pricing"]["content"].count('href="/s/tutor-id"') == 3
+
+
+@pytest.mark.parametrize(
+    ("block_id", "markers"),
+    [
+        ("course-about", ("id=\"course-about\"", "education__item", "Записаться на курс")),
+        ("course-program", ("id=\"course-program\"", "step__text", "Итоговый экзамен")),
+        ("course-pricing", ("id=\"course-pricing\"", "plan--popular", "Тарифы участия")),
+        ("course-teacher", ("id=\"course-teacher\"", "about__media", "Фото преподавателя")),
+        ("course-reviews", ("id=\"course-reviews\"", "review__quote", "Отзывы о курсе")),
+    ],
+)
+def test_course_block_round_trip_keeps_markup(client, owner, landing_root, block_id, markers):
+    """Блок переживает сохранение через редактор: тело, JSON и draft.html."""
+    editor = client.get("/tutor/landing/editor")
+    editor_payload = _draft_payload(editor)
+    blocks = {block["id"]: block for block in landing_blocks(f"/s/{owner}")}
+    content = blocks[block_id]["content"]
+
+    response = client.post(
+        "/tutor/landing/draft",
+        json={"html": content, "css": editor_payload["css"]},
+    )
+    assert response.status_code == 200
+
+    payload = _draft_payload(client.get("/tutor/landing/editor"))
+    assert 'href="/s/' + owner + '"' in payload["body"]
+    draft = (landing_root / "main" / "draft.html").read_text(encoding="utf-8")
+    for marker in markers:
+        assert marker in payload["body"], marker
+        assert marker in draft, marker
+    assert f'href="/s/{owner}"' in draft
+
+
+def test_course_blocks_round_trip_all_five(client, owner, landing_root):
+    """Все пять блоков можно сохранить подряд и увидеть в черновике."""
+    css = _draft_payload(client.get("/tutor/landing/editor"))["css"]
+    blocks = landing_blocks(f"/s/{owner}")
+    content = "\n".join(
+        block["content"] for block in blocks if block["id"] in COURSE_BLOCK_IDS
+    )
+
+    response = client.post("/tutor/landing/draft", json={"html": content, "css": css})
+    assert response.status_code == 200
+
+    draft = LandingStorage(landing_root).read_draft_html()
+    payload = _draft_payload(client.get("/tutor/landing/editor"))
+    for block_id in COURSE_BLOCK_IDS:
+        assert f'id="{block_id}"' in draft
+        assert f'id="{block_id}"' in payload["body"]
+    assert draft.count(f'href="/s/{owner}"') >= 7  # 5 блоков, в тарифах 3 ссылки
 
 
 def test_cta_links_to_tutor_public_page():
@@ -258,6 +429,22 @@ def test_locale_has_labels_for_every_block():
         assert block["id"] in labels, f"нет подписи блока {block['id']}"
     for category in BLOCK_CATEGORIES:
         assert category in categories, f"нет подписи категории {category}"
+
+
+def test_locale_has_russian_course_block_labels():
+    """Курсовые блоки и категория подписаны по-русски, без английских значений."""
+    locale = (VENDOR_DIR / "i18n-ru.js").read_text(encoding="utf-8")
+    labels = _locale_section(locale, "labels")
+    categories = _locale_section(locale, "categories")
+
+    assert {block_id: labels[block_id] for block_id in COURSE_BLOCK_IDS} == {
+        "course-about": "О курсе",
+        "course-program": "Программа курса",
+        "course-pricing": "Тарифы участия",
+        "course-teacher": "О преподавателе",
+        "course-reviews": "Отзывы о курсе",
+    }
+    assert categories[CATEGORY_COURSE] == "Курсовые блоки"
 
 
 def _locale_section(locale: str, name: str) -> dict[str, str]:
