@@ -217,6 +217,43 @@
                 }
             });
 
+            // Встроенная вставка блока по клику (`appendOnClick`) в GrapesJS
+            // 0.23.9 сначала разбирает разметку блока во временный компонент
+            // для проверки цели, а затем удаляет его с `temporary: true`.
+            // При этом его id остаётся в реестре компонентов, поэтому при
+            // настоящей вставке блок с `id` получает суффикс `-2`
+            // (`course-about-2` вместо `course-about`). Вставляем блоки сами —
+            // без временного разбора id сохраняется как в разметке.
+            function appendBlock(block) {
+                var content = block.get('content');
+                var wrapper = editor.getWrapper();
+                if (!content || !wrapper) {
+                    return;
+                }
+                var selected = editor.getSelected();
+                var container = wrapper;
+                var at;
+                if (selected && selected !== wrapper) {
+                    var parent = selected.parent();
+                    if (parent) {
+                        container = parent;
+                        at = parent.components().indexOf(selected) + 1;
+                    }
+                }
+                var added = container.append(
+                    content,
+                    at === undefined ? {} : {at: at}
+                );
+                var component = added && added[0];
+                if (component) {
+                    editor.setSelected(component, {scroll: true});
+                }
+            }
+
+            editor.Blocks.getAll().forEach(function (block) {
+                block.set('onClick', appendBlock);
+            });
+
             function setStatus(text, isError) {
                 status.textContent = text;
                 status.classList.toggle('editor-bar__status--error', !!isError);

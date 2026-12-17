@@ -387,6 +387,21 @@ def test_editor_opens_asset_manager_for_inserted_image(client, owner):
     assert "types: ['image']" in page
 
 
+def test_editor_inserts_blocks_without_temp_id_suffix(client, owner):
+    """Блок со своим `id` вставляется без суффикса `-2`.
+
+    Встроенный `appendOnClick` в GrapesJS 0.23.9 парсит разметку во
+    временный компонент и не убирает его id из реестра, поэтому секция
+    получала `id="course-about-2"`. Редактор назначает блокам собственный
+    обработчик вставки без временного разбора.
+    """
+    page = client.get("/tutor/landing/editor").text
+
+    assert "function appendBlock(block)" in page
+    assert "block.set('onClick', appendBlock)" in page
+    assert "editor.Blocks.getAll().forEach(" in page
+
+
 def test_image_marker_is_checked_by_presence_not_truthiness(client, owner):
     """Маркер ищется по наличию ключа, а не по истинности значения.
 
