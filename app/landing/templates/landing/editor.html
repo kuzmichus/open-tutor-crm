@@ -217,13 +217,52 @@
                 }
             });
 
+            // Контейнеры строчной разметки: блочную секцию внутрь них
+            // вставлять нельзя — браузер при разборе HTML закроет абзац
+            // перед секцией и изменит структуру страницы.
+            var PHRASING_TAGS = [
+                'A', 'B', 'BUTTON', 'CODE', 'EM', 'H1', 'H2', 'H3', 'H4',
+                'H5', 'H6', 'I', 'LABEL', 'LEGEND', 'OPTION', 'P', 'PRE',
+                'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP'
+            ];
+
+            // Можно ли вставить блок внутрь компонента. Повторяет проверку
+            // `droppable` из `Components.canMove`, но без разбора разметки
+            // блока во временный компонент (он оставлял id в реестре и давал
+            // суффикс `-2`). Абзацы и ссылки в GrapesJS имеют
+            // `droppable: false`, поэтому секция в них не попадёт, а
+            // выбранная колонка-контейнер принимает блок внутрь себя.
+            function isDroppable(target) {
+                if (!target) {
+                    return false;
+                }
+                var tagName = target.get('tagName');
+                if (tagName &&
+                    PHRASING_TAGS.indexOf(String(tagName).toUpperCase()) >= 0) {
+                    return false;
+                }
+                var droppable = target.get('droppable');
+                if (typeof droppable === 'function') {
+                    return !!droppable(null, target, 0);
+                }
+                if (Array.isArray(droppable)) {
+                    droppable = droppable.join(',');
+                }
+                if (typeof droppable === 'string') {
+                    var el = target.getEl && target.getEl();
+                    return !!(el && el.matches(droppable));
+                }
+                return droppable !== false;
+            }
+
             // Встроенная вставка блока по клику (`appendOnClick`) в GrapesJS
             // 0.23.9 сначала разбирает разметку блока во временный компонент
             // для проверки цели, а затем удаляет его с `temporary: true`.
             // При этом его id остаётся в реестре компонентов, поэтому при
             // настоящей вставке блок с `id` получает суффикс `-2`
-            // (`course-about-2` вместо `course-about`). Вставляем блоки сами —
-            // без временного разбора id сохраняется как в разметке.
+            // (`course-about-2` вместо `course-about`). Вставляем блоки сами
+            // с той же очерёдностью цели, что и ядро: выбранный компонент,
+            // его родитель (вставка после выбранного), затем обёртка.
             function appendBlock(block) {
                 var content = block.get('content');
                 var wrapper = editor.getWrapper();
@@ -231,14 +270,24 @@
                     return;
                 }
                 var selected = editor.getSelected();
-                var container = wrapper;
+                var container;
                 var at;
                 if (selected && selected !== wrapper) {
-                    var parent = selected.parent();
-                    if (parent) {
-                        container = parent;
-                        at = parent.components().indexOf(selected) + 1;
+                    if (isDroppable(selected)) {
+                        container = selected;
+                    } else {
+                        var parent = selected.parent();
+                        if (isDroppable(parent)) {
+                            container = parent;
+                            at = parent.components().indexOf(selected) + 1;
+                        }
                     }
+                }
+                if (!container && isDroppable(wrapper)) {
+                    container = wrapper;
+                }
+                if (!container) {
+                    return;
                 }
                 var added = container.append(
                     content,

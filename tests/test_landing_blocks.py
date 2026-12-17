@@ -10,7 +10,14 @@
 """
 
 import json
+import os
 import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
 from decimal import Decimal
 from pathlib import Path
 
@@ -400,6 +407,324 @@ def test_editor_inserts_blocks_without_temp_id_suffix(client, owner):
     assert "function appendBlock(block)" in page
     assert "block.set('onClick', appendBlock)" in page
     assert "editor.Blocks.getAll().forEach(" in page
+
+
+def _find_node_playwright() -> tuple[str, str] | None:
+    """Ищет Node.js и установленный модуль Playwright.
+
+    В CI браузерный рантайм может отсутствовать, поэтому тест с браузером
+    пропускается, если Playwright не установлен. В окружении агента модуль
+    лежит в `/opt/web-test/node_modules/playwright`.
+    """
+    node = shutil.which("node")
+    if not node:
+        return None
+    candidates = [
+        os.environ.get("PLAYWRIGHT_NODE_MODULE"),
+        "/opt/web-test/node_modules/playwright",
+        "playwright",
+    ]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        check = subprocess.run(
+            [node, "-e", f"require({json.dumps(candidate)})"],
+            capture_output=True,
+            text=True,
+        )
+        if check.returncode == 0:
+            return node, candidate
+    return None
+
+
+def _free_port() -> int:
+    """Свободный локальный порт для временного стенда браузерного теста."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _wait_health(url: str, process: subprocess.Popen) -> None:
+    """Ждёт готовности временного сервера и падает, если он завершился."""
+    deadline = time.monotonic() + 15
+    last_error: Exception | None = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            output = process.stdout.read() if process.stdout else ""
+            raise AssertionError(f"Временный сервер завершился: {output}")
+        try:
+            with urllib.request.urlopen(url, timeout=1) as response:
+                if response.status == 200:
+                    return
+        except Exception as exc:  # noqa: BLE001 — ждём, пока сервер поднимется
+            last_error = exc
+        time.sleep(0.2)
+    raise AssertionError(f"Сервер не ответил на {url}: {last_error}")
+
+
+_BROWSER_REGRESSION_JS = r"""
+const { chromium } = require(__PLAYWRIGHT_MODULE__);
+const BASE_URL = __BASE_URL__;
+const EMAIL = __EMAIL__;
+const PASSWORD = __PASSWORD__;
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`${BASE_URL}/tutor/login`);
+    await page.fill('#login-email', EMAIL);
+    await page.fill('#login-password', PASSWORD);
+    await page.click('button[type="submit"]');
+    await page.waitForLoadState('networkidle');
+
+    async function openEditor() {
+      await page.goto(`${BASE_URL}/tutor/landing/editor`);
+      await page.waitForSelector('.gjs-pn-views .fa-th-large');
+      await page.waitForTimeout(300);
+      await page.click('.gjs-pn-views .fa-th-large');
+      await page.waitForSelector('.gjs-block');
+    }
+
+    async function clickBlock(title) {
+      await page.click(`.gjs-block[title="${title}"]`);
+      await page.waitForTimeout(350);
+    }
+
+    async function saveDraft() {
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().includes('/tutor/landing/draft') &&
+          response.request().method() === 'POST'
+        ),
+        page.click('#landing-save'),
+      ]);
+      await page.waitForTimeout(350);
+    }
+
+    function canvasState() {
+      const doc = document.querySelector('iframe').contentDocument;
+      const about = doc.querySelector('#course-about');
+      const program = doc.querySelector('#course-program');
+      const reviews = doc.querySelector('#course-reviews');
+      const columnText = Array.from(doc.querySelectorAll('p.section__text'))
+        .filter((p) => p.textContent.trim() === 'Колонка 1')
+        .pop();
+      const column = columnText ? columnText.parentElement : null;
+      return {
+        aboutId: about ? about.id : null,
+        programId: program ? program.id : null,
+        programInPhrasing: !!(program && program.closest('p, a')),
+        aboutNextIsProgram: !!(about && program && about.nextElementSibling === program),
+        reviewsId: reviews ? reviews.id : null,
+        reviewsInColumn: !!(reviews && column && reviews.parentElement === column),
+        invalidNesting: doc.querySelectorAll('p section, a section').length,
+      };
+    }
+
+    // Выбираем CTA внутри <p> и вставляем следующую секцию: она не должна
+    // оказаться внутри абзаца или ссылки.
+    await openEditor();
+    await clickBlock('О курсе');
+    let state = await page.evaluate(canvasState);
+    assert(state.aboutId === 'course-about', `О курсе получил id ${state.aboutId}`);
+
+    await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const cta = doc.querySelector('#course-about a[href^="/s/"]');
+      if (!cta) {
+        throw new Error('CTA не найден в блоке «О курсе»');
+      }
+      const rect = cta.getBoundingClientRect();
+      const view = doc.defaultView;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        cta.dispatchEvent(new view.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view,
+          button: 0,
+          clientX: rect.x + rect.width / 2,
+          clientY: rect.y + rect.height / 2,
+        }));
+      }
+    });
+    await page.waitForTimeout(300);
+    await clickBlock('Программа курса');
+    state = await page.evaluate(canvasState);
+    assert(state.programId === 'course-program', `Программа курса получила id ${state.programId}`);
+    assert(!state.programInPhrasing, 'Секция вставлена внутрь <p>/<a>');
+    assert(state.invalidNesting === 0, 'В документе есть <p><section> или <a><section>');
+    assert(state.aboutNextIsProgram, 'Секция не встала после выбранного блока');
+
+    await saveDraft();
+    await openEditor();
+    state = await page.evaluate(canvasState);
+    assert(state.aboutId === 'course-about', `После перезагрузки id «О курсе» = ${state.aboutId}`);
+    assert(state.programId === 'course-program', `После перезагрузки id «Программа курса» = ${state.programId}`);
+    assert(!state.programInPhrasing && state.invalidNesting === 0, 'После перезагрузки структура абзаца изменилась');
+    assert(state.aboutNextIsProgram, 'После перезагрузки порядок секций изменился');
+
+    // Выбираем контейнер колонки и вставляем блок внутрь неё.
+    await clickBlock('2 колонки');
+    await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const paragraphs = Array.from(doc.querySelectorAll('p.section__text'))
+        .filter((p) => p.textContent.trim() === 'Колонка 1');
+      const columnText = paragraphs[paragraphs.length - 1];
+      if (!columnText) {
+        throw new Error('Колонка 1 не найдена');
+      }
+      const column = columnText.parentElement;
+      const rect = column.getBoundingClientRect();
+      const view = doc.defaultView;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        column.dispatchEvent(new view.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view,
+          button: 0,
+          clientX: rect.x + rect.width / 2,
+          clientY: rect.y + rect.height / 2,
+        }));
+      }
+    });
+    await page.waitForTimeout(300);
+    await clickBlock('Отзывы о курсе');
+    state = await page.evaluate(canvasState);
+    assert(state.reviewsId === 'course-reviews', `Отзывы о курсе получили id ${state.reviewsId}`);
+    assert(state.reviewsInColumn, 'Блок не вставлен внутрь выбранной колонки');
+    assert(state.invalidNesting === 0, 'Есть недопустимое вложение секции');
+
+    await saveDraft();
+    await openEditor();
+    state = await page.evaluate(canvasState);
+    assert(state.programId === 'course-program', 'Программа курса пропала после перезагрузки');
+    assert(state.reviewsId === 'course-reviews', 'Отзывы о курсе пропали после перезагрузки');
+    assert(state.reviewsInColumn, 'После перезагрузки блок не внутри колонки');
+    assert(state.invalidNesting === 0, 'После перезагрузки есть недопустимое вложение');
+
+    console.log(JSON.stringify(state));
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => {
+  console.error(error && error.stack ? error.stack : error);
+  process.exit(1);
+});
+"""
+
+
+def test_editor_browser_insert_after_cta_and_into_column(tmp_path):
+    """Браузерная регрессия вставки курсовых блоков в GrapesJS.
+
+    Выбор ссылки CTA внутри `<p>` не должен приводить к вставке `<section>`
+    внутрь абзаца: цель ищется по цепочке выбранный → родитель → обёртка,
+    а строчные контейнеры отклоняются. Выбранная колонка при этом принимает
+    блок внутрь себя. После сохранения и повторного открытия редактора id
+    секций и структура сохраняются.
+    """
+    playwright = _find_node_playwright()
+    if playwright is None:
+        pytest.skip("Node.js Playwright недоступен — браузерный тест пропущен")
+    node, playwright_module = playwright
+
+    repo_root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.update(
+        {
+            "DATABASE_URL": f"sqlite:///{tmp_path / 'browser.db'}",
+            "LANDING_ROOT": str(tmp_path / "landing"),
+            "SINGLE_MODE": "true",
+            "TZ": "Europe/Ulyanovsk",
+            "SMTP_HOST": "",
+            "SMTP_REPLY_TO": "",
+            "GOOGLE_CLIENT_ID": "",
+            "GOOGLE_CLIENT_SECRET": "",
+        }
+    )
+    if Path("/opt/ms-playwright").exists():
+        env.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/opt/ms-playwright")
+
+    seed = (
+        "import app.models\n"
+        "from decimal import Decimal\n"
+        "from app.database import Base, SessionLocal, engine\n"
+        "from app.tutor.models.tutor import Tutor\n"
+        "from app.tutor.services.password_hasher import PasswordHasher\n"
+        "Base.metadata.create_all(bind=engine)\n"
+        "with SessionLocal() as session:\n"
+        f"    session.add(Tutor(name='Анна Иванова', email={EMAIL!r}, "
+        f"password_hash=PasswordHasher().hash({PASSWORD!r}), "
+        "timezone='UTC', subject='математике', about='Готовлю к экзаменам.', "
+        "experience='8 лет', hourly_rate=Decimal('1200'), "
+        "phone='+7 (999) 123-45-67'))\n"
+        "    session.commit()\n"
+    )
+    seeded = subprocess.run(
+        [sys.executable, "-c", seed],
+        cwd=repo_root,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert seeded.returncode == 0, seeded.stderr
+
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    server = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--log-level",
+            "warning",
+        ],
+        cwd=repo_root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        _wait_health(f"{base_url}/health", server)
+        script = tmp_path / "browser_regression.js"
+        script.write_text(
+            _BROWSER_REGRESSION_JS
+            .replace("__PLAYWRIGHT_MODULE__", json.dumps(playwright_module))
+            .replace("__BASE_URL__", json.dumps(base_url))
+            .replace("__EMAIL__", json.dumps(EMAIL))
+            .replace("__PASSWORD__", json.dumps(PASSWORD)),
+            encoding="utf-8",
+        )
+        run = subprocess.run(
+            [node, str(script)],
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert run.returncode == 0, (
+            f"Браузерный сценарий упал:\n{run.stdout}\n{run.stderr}"
+        )
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
 
 
 def test_image_marker_is_checked_by_presence_not_truthiness(client, owner):
