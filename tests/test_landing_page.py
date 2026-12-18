@@ -210,7 +210,8 @@ def test_template_has_login_entries_and_no_external_assets(client, owner, landin
     assert "app.css" not in draft
     assert "https://" not in draft
     assert "http://" not in draft
-    # Адаптив mobile-first: планшет и десктоп.
+    # Адаптив mobile-first: узкие экраны, планшет и десктоп.
+    assert "@media (max-width: 640px)" in draft
     assert "@media (min-width: 768px)" in draft
     assert "@media (min-width: 1024px)" in draft
     # Тёмная тема: переключатель и системная авто-ветка.
