@@ -214,6 +214,10 @@ def test_template_has_login_entries_and_no_external_assets(client, owner, landin
     assert "@media (max-width: 640px)" in draft
     assert "@media (min-width: 768px)" in draft
     assert "@media (min-width: 1024px)" in draft
+    # На узких экранах bleed отзывов не шире полей .page — иначе страница
+    # получает горизонтальную прокрутку.
+    assert "margin: 0 -16px;" in draft
+    assert "scroll-padding-inline: 16px;" in draft
     # Тёмная тема: переключатель и системная авто-ветка.
     assert 'data-theme-toggle' in draft
     assert ":root[data-theme=\"dark\"]" in draft

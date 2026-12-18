@@ -860,6 +860,14 @@
         @media (max-width: 640px) {
             .page { padding: 0 16px; }
 
+            /* Bleed отзывов совпадает с полем .page: отрицательный margin
+               больше полей страницы давал горизонтальную прокрутку. */
+            .reviews {
+                margin: 0 -16px;
+                padding: 4px 16px 12px;
+                scroll-padding-inline: 16px;
+            }
+
             .hero__actions .btn { width: 100%; }
         }
 
