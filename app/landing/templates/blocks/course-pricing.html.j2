@@ -1,0 +1,83 @@
+{# «Тарифы участия»: три плана, средний выделен как популярный.
+   CTA каждой карточки ведёт на публичную страницу записи. #}
+<section class="section" id="course-pricing" aria-labelledby="course-pricing-title">
+  <header class="section__head">
+    <h2 class="section__title" id="course-pricing-title">Тарифы участия</h2>
+    <p class="section__lead">Выберите формат участия: от отдельных занятий до полного сопровождения до экзамена.</p>
+  </header>
+  <div class="pricing">
+    <article class="plan">
+      <h3 class="plan__name">Пробный старт</h3>
+      <p class="plan__price">
+        <span class="plan__value">1 200 ₽</span>
+        <span class="plan__unit">занятие 60 минут</span>
+      </p>
+      <ul class="plan__list">
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Диагностика текущего уровня
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Одно занятие по теме курса
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Домашнее задание с проверкой
+        </li>
+      </ul>
+      <a class="btn" href="{{ cta_url | e }}">Выбрать тариф</a>
+    </article>
+
+    <article class="plan plan--popular">
+      <span class="plan__badge">Выбирают чаще всего</span>
+      <h3 class="plan__name">Курс в потоке</h3>
+      <p class="plan__price">
+        <span class="plan__value">7 400 ₽</span>
+        <span class="plan__unit">8 занятий в месяц</span>
+      </p>
+      <ul class="plan__list">
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          8 занятий по 60 минут
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Личный план и разбор ошибок
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Проверка ДЗ между занятиями
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Перенос занятия без потери
+        </li>
+      </ul>
+      <a class="btn" href="{{ cta_url | e }}">Выбрать тариф</a>
+    </article>
+
+    <article class="plan">
+      <h3 class="plan__name">Сопровождение</h3>
+      <p class="plan__price">
+        <span class="plan__value">12 900 ₽</span>
+        <span class="plan__unit">пакет 16 занятий</span>
+      </p>
+      <ul class="plan__list">
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          16 занятий по 60 минут
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Два пробных экзамена с разбором
+        </li>
+        <li>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+          Связь с преподавателем в чате
+        </li>
+      </ul>
+      <a class="btn" href="{{ cta_url | e }}">Выбрать тариф</a>
+    </article>
+  </div>
+</section>

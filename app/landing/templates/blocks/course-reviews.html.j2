@@ -1,0 +1,51 @@
+{# «Отзывы о курсе»: три демо-отзыва с конкретным результатом.
+   Раскладка повторяет секцию отзывов шаблона по умолчанию. #}
+<section class="section" id="course-reviews" aria-labelledby="course-reviews-title">
+  <header class="section__head">
+    <h2 class="section__title" id="course-reviews-title">Отзывы о курсе</h2>
+    <p class="section__lead">Что говорят ученики и родители после завершения курса.</p>
+  </header>
+  <div class="reviews">
+    <figure class="review">
+      <blockquote class="review__quote">
+        <p>За курс дочь разобралась с задачами второй части. Итоговый пробник написала на 15 баллов выше первого.</p>
+      </blockquote>
+      <figcaption class="review__author">
+        <span class="review__avatar" aria-hidden="true">Е</span>
+        <span>
+          <span class="review__name">Елена, мама одиннадцатиклассницы</span><br>
+          <span class="review__result">+15 баллов к пробному</span>
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="review">
+      <blockquote class="review__quote">
+        <p>Домашние задания и разбор ошибок реально работают: через месяц перестал бояться сложных задач.</p>
+      </blockquote>
+      <figcaption class="review__author">
+        <span class="review__avatar" aria-hidden="true">К</span>
+        <span>
+          <span class="review__name">Кирилл, 10 класс</span><br>
+          <span class="review__result">с 3 на 5 по контрольным</span>
+        </span>
+      </figcaption>
+    </figure>
+
+    <figure class="review">
+      <blockquote class="review__quote">
+        <p>Понравилось, что программа понятная и есть итоговый экзамен — сразу видно, что усвоил курс.</p>
+      </blockquote>
+      <figcaption class="review__author">
+        <span class="review__avatar" aria-hidden="true">С</span>
+        <span>
+          <span class="review__name">Светлана, мама девятиклассника</span><br>
+          <span class="review__result">ОГЭ — 4</span>
+        </span>
+      </figcaption>
+    </figure>
+  </div>
+  <p>
+    <a class="btn" href="{{ cta_url | e }}">Записаться на курс</a>
+  </p>
+</section>

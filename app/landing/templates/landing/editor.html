@@ -217,6 +217,184 @@
                 }
             });
 
+            // Контейнеры строчной разметки: блочную секцию внутрь них
+            // вставлять нельзя — браузер при разборе HTML закроет абзац
+            // перед секцией и изменит структуру страницы.
+            var PHRASING_TAGS = [
+                'A', 'B', 'BUTTON', 'CODE', 'EM', 'H1', 'H2', 'H3', 'H4',
+                'H5', 'H6', 'I', 'LABEL', 'LEGEND', 'OPTION', 'P', 'PRE',
+                'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP'
+            ];
+
+            // Можно ли вставить блок внутрь компонента. Повторяет проверку
+            // `droppable` из `Components.canMove`, но без разбора разметки
+            // блока во временный компонент (он оставлял id в реестре и давал
+            // суффикс `-2`). Абзацы и ссылки в GrapesJS имеют
+            // `droppable: false`, поэтому секция в них не попадёт, а
+            // выбранная колонка-контейнер принимает блок внутрь себя.
+            function isDroppable(target) {
+                if (!target) {
+                    return false;
+                }
+                var tagName = target.get('tagName');
+                if (tagName &&
+                    PHRASING_TAGS.indexOf(String(tagName).toUpperCase()) >= 0) {
+                    return false;
+                }
+                var droppable = target.get('droppable');
+                if (typeof droppable === 'function') {
+                    return !!droppable(null, target, 0);
+                }
+                if (Array.isArray(droppable)) {
+                    droppable = droppable.join(',');
+                }
+                if (typeof droppable === 'string') {
+                    var el = target.getEl && target.getEl();
+                    return !!(el && el.matches(droppable));
+                }
+                // Компонент без явного `droppable` наследует дефолт
+                // GrapesJS (`true`), а любое falsy-значение — `false`, `0`,
+                // пустую строку — значит «контейнер не принимает блок».
+                // У `image` в GrapesJS `droppable: 0`: прежняя проверка
+                // `droppable !== false` ошибочно вставляла в него секцию.
+                if (droppable === undefined || droppable === null) {
+                    return true;
+                }
+                return !!droppable;
+            }
+
+            // Встроенная вставка блока по клику (`appendOnClick`) в GrapesJS
+            // 0.23.9 сначала разбирает разметку блока во временный компонент
+            // для проверки цели, а затем удаляет его с `temporary: true`.
+            // При этом его id остаётся в реестре компонентов, поэтому при
+            // настоящей вставке блок с `id` получает суффикс `-2`
+            // (`course-about-2` вместо `course-about`). Вставляем блоки сами
+            // с той же очерёдностью цели, что и ядро: выбранный компонент,
+            // его родитель (вставка после выбранного), затем обёртка.
+            function appendBlock(block) {
+                var content = block.get('content');
+                var wrapper = editor.getWrapper();
+                if (!content || !wrapper) {
+                    return;
+                }
+                var selected = editor.getSelected();
+                var container;
+                var at;
+                if (selected && selected !== wrapper) {
+                    if (isDroppable(selected)) {
+                        container = selected;
+                    } else {
+                        var parent = selected.parent();
+                        if (isDroppable(parent)) {
+                            container = parent;
+                            at = parent.components().indexOf(selected) + 1;
+                        }
+                    }
+                }
+                if (!container && isDroppable(wrapper)) {
+                    container = wrapper;
+                }
+                if (!container) {
+                    return;
+                }
+                var added = container.append(
+                    content,
+                    at === undefined ? {} : {at: at}
+                );
+                if (added && added.length) {
+                    syncIdReferences(added, content);
+                    editor.select(added[0], {scroll: true});
+                }
+            }
+
+            // GrapesJS при вставке дубликата сам назначает уникальные id
+            // (`course-about-2`, `course-about-title-2`), но не переносит
+            // ссылки на них: `aria-labelledby` копии продолжает указывать на
+            // заголовок исходной секции. Сопоставляем исходные id из
+            // разметки блока с фактическими id вставленных компонентов по
+            // порядку следования и обновляем IDREF-атрибуты копии. Сами id
+            // не трогаем — реестр GrapesJS и CSS-правила остаются
+            // независимыми для каждой копии.
+            function syncIdReferences(components, content) {
+                var parsed = new DOMParser().parseFromString(content, 'text/html');
+                var originalIds = [];
+                Array.prototype.forEach.call(
+                    parsed.body.querySelectorAll('[id]'),
+                    function (el) {
+                        originalIds.push(el.getAttribute('id'));
+                    }
+                );
+                var targets = [];
+                var all = [];
+                function collect(item) {
+                    if (!item || !item.getAttributes) {
+                        return;
+                    }
+                    all.push(item);
+                    var attrs = item.getAttributes() || {};
+                    if (attrs.id) {
+                        targets.push(item);
+                    }
+                    item.components().forEach(collect);
+                }
+                components.forEach(collect);
+                if (targets.length !== originalIds.length) {
+                    return;
+                }
+                var idMap = {};
+                var changed = false;
+                targets.forEach(function (item, index) {
+                    var originalId = originalIds[index];
+                    var actualId = item.getId();
+                    if (actualId && actualId !== originalId) {
+                        idMap[originalId] = actualId;
+                        changed = true;
+                    }
+                });
+                if (!changed) {
+                    return;
+                }
+                var referenceAttrs = [
+                    'aria-labelledby', 'aria-describedby', 'aria-controls',
+                    'aria-owns', 'aria-activedescendant', 'aria-details',
+                    'aria-errormessage', 'for', 'headers', 'list', 'form'
+                ];
+                all.forEach(function (item) {
+                    var attrs = item.getAttributes() || {};
+                    var updates = {};
+                    var touched = false;
+                    referenceAttrs.forEach(function (attr) {
+                        var value = attrs[attr];
+                        if (typeof value !== 'string' || !value) {
+                            return;
+                        }
+                        var tokens = value.split(/\s+/);
+                        var mapped = tokens.map(function (token) {
+                            return Object.prototype.hasOwnProperty.call(
+                                idMap,
+                                token
+                            ) ? idMap[token] : token;
+                        });
+                        if (mapped.join(' ') !== tokens.join(' ')) {
+                            updates[attr] = mapped.join(' ');
+                            touched = true;
+                        }
+                    });
+                    if (!touched) {
+                        return;
+                    }
+                    item.addAttributes(updates);
+                    var view = item.getView && item.getView();
+                    if (view && view.updateAttributes) {
+                        view.updateAttributes();
+                    }
+                });
+            }
+
+            editor.Blocks.getAll().forEach(function (block) {
+                block.set('onClick', appendBlock);
+            });
+
             function setStatus(text, isError) {
                 status.textContent = text;
                 status.classList.toggle('editor-bar__status--error', !!isError);

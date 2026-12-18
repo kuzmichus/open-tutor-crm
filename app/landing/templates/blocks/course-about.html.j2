@@ -1,0 +1,41 @@
+{# «О курсе»: курсовая секция с ключевыми особенностями формата.
+   Классы — из шаблона по умолчанию, иконки — инлайновые SVG без data-lucide. #}
+<section class="section" id="course-about" aria-labelledby="course-about-title">
+  <header class="section__head">
+    <h2 class="section__title" id="course-about-title">О курсе</h2>
+    <p class="section__lead">Короткий курс с понятной программой, живыми занятиями и проверкой результата на каждом этапе.</p>
+  </header>
+  <ul class="education">
+    <li class="education__item">
+      <svg class="education__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m2.5 9 9.5-4.5L21.5 9 12 13.5 2.5 9Z"/><path d="M6.5 11v4.3c0 1.5 2.5 3 5.5 3s5.5-1.5 5.5-3V11"/><path d="M21.5 9v5"/></svg>
+      <div>
+        <h3 class="education__name">Для кого курс</h3>
+        <p class="education__detail">Ученикам 8–11 классов и тем, кто хочет закрыть пробелы в базе.</p>
+      </div>
+    </li>
+    <li class="education__item">
+      <svg class="education__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.25"/><path d="M12 7.5V12l3 2"/></svg>
+      <div>
+        <h3 class="education__name">Формат занятий</h3>
+        <p class="education__detail">Онлайн в Zoom: живые разборы, записи и материалы остаются у вас.</p>
+      </div>
+    </li>
+    <li class="education__item">
+      <svg class="education__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>
+      <div>
+        <h3 class="education__name">Домашние задания</h3>
+        <p class="education__detail">Небольшие порции после каждого занятия с разбором ошибок.</p>
+      </div>
+    </li>
+    <li class="education__item">
+      <svg class="education__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+      <div>
+        <h3 class="education__name">Результат курса</h3>
+        <p class="education__detail">Итоговое тестирование и план дальнейшей подготовки.</p>
+      </div>
+    </li>
+  </ul>
+  <p>
+    <a class="btn" href="{{ cta_url | e }}">Записаться на курс</a>
+  </p>
+</section>

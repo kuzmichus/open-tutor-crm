@@ -32,10 +32,16 @@ CTA блоков «Обложка», «Услуги и цены» и «Запи�
 # Категории в порядке показа в панели: сначала готовые секции лендинга,
 # затем простые элементы и раскладка.
 CATEGORY_LANDING = "landing"
+CATEGORY_COURSE = "course"
 CATEGORY_BASIC = "basic"
 CATEGORY_LAYOUT = "layout"
 
-BLOCK_CATEGORIES = (CATEGORY_LANDING, CATEGORY_BASIC, CATEGORY_LAYOUT)
+BLOCK_CATEGORIES = (
+    CATEGORY_LANDING,
+    CATEGORY_COURSE,
+    CATEGORY_BASIC,
+    CATEGORY_LAYOUT,
+)
 
 # (id блока, категория, имя файла разметки в `templates/blocks/`). Порядок
 # кортежа — порядок показа в панели блоков: секции идут в том же порядке,
@@ -53,6 +59,11 @@ BLOCK_TEMPLATES: tuple[tuple[str, str, str], ...] = (
     ("signup", CATEGORY_LANDING, "signup.html.j2"),
     ("contacts", CATEGORY_LANDING, "contacts.html.j2"),
     ("footer", CATEGORY_LANDING, "footer.html.j2"),
+    ("course-about", CATEGORY_COURSE, "course-about.html.j2"),
+    ("course-program", CATEGORY_COURSE, "course-program.html.j2"),
+    ("course-pricing", CATEGORY_COURSE, "course-pricing.html.j2"),
+    ("course-teacher", CATEGORY_COURSE, "course-teacher.html.j2"),
+    ("course-reviews", CATEGORY_COURSE, "course-reviews.html.j2"),
     ("heading", CATEGORY_BASIC, "heading.html.j2"),
     ("text", CATEGORY_BASIC, "text.html.j2"),
     ("image", CATEGORY_BASIC, "image.html.j2"),

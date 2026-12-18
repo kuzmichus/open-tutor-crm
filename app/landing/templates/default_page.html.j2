@@ -82,8 +82,10 @@
             /* Акцент — для иконок и маркеров; strong — там, где на нём
                лежит текст или фон кнопки (контраст с белым ≥ 4.5:1). */
             --accent: #f66838;
+            --accent-hover: #d94f22;
             --accent-strong: #c14217;
             --accent-strong-hover: #a83a12;
+            --btn-fg: #17181b;
             --cta-fg: #ffffff;
             --shadow: 0 24px 48px rgba(29, 29, 27, 0.12);
             --radius: 14px;
@@ -97,6 +99,7 @@
             --muted: #a8a7a0;
             --border: #33353b;
             --accent: #f66838;
+            --accent-hover: #fb7c4d;
             --accent-strong: #f66838;
             --accent-strong-hover: #fb7c4d;
             --cta-fg: #17181b;
@@ -356,8 +359,8 @@
             padding: 0 28px;
             border: 0;
             border-radius: var(--radius);
-            background: var(--accent-strong);
-            color: var(--cta-fg);
+            background: var(--accent);
+            color: var(--btn-fg);
             font-family: inherit;
             font-size: 17px;
             font-weight: 600;
@@ -365,7 +368,7 @@
             transition: background-color .15s ease;
         }
 
-        .btn:hover { background: var(--accent-strong-hover); }
+        .btn:hover { background: var(--accent-hover); }
 
         .btn:active { transform: translateY(1px); }
 
@@ -851,6 +854,21 @@
         .footer__login:hover {
             text-decoration: underline;
             opacity: 1;
+        }
+
+        /* Узкие экраны: компактные поля и CTA на всю ширину. */
+        @media (max-width: 640px) {
+            .page { padding: 0 16px; }
+
+            /* Bleed отзывов совпадает с полем .page: отрицательный margin
+               больше полей страницы давал горизонтальную прокрутку. */
+            .reviews {
+                margin: 0 -16px;
+                padding: 4px 16px 12px;
+                scroll-padding-inline: 16px;
+            }
+
+            .hero__actions .btn { width: 100%; }
         }
 
         /* Планшет: сетки собираются в колонки, подвал — в строку. */
