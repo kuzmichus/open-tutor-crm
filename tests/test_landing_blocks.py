@@ -398,16 +398,20 @@ def test_editor_inserts_blocks_without_temp_id_suffix(client, owner):
     """Блок со своим `id` вставляется без суффикса `-2`.
 
     Встроенный `appendOnClick` в GrapesJS 0.23.9 парсит разметку во
-    временный компонент и не убирает его id из реестра, поэтому секция
-    получала `id="course-about-2"`. Редактор назначает блокам собственный
-    обработчик вставки без временного разбора.
+    временный компонент и не убирает его id из реестра, поэтому первая
+    секция получала `id="course-about-2"`. Редактор назначает блокам
+    собственный обработчик вставки без временного разбора и при повторной
+    вставке переносит ссылки `aria-labelledby` на новые уникальные id,
+    не подменяя их обратно исходными.
     """
     page = client.get("/tutor/landing/editor").text
 
     assert "function appendBlock(block)" in page
     assert "block.set('onClick', appendBlock)" in page
     assert "editor.Blocks.getAll().forEach(" in page
-    assert "function restoreIds(components, content)" in page
+    assert "function syncIdReferences(components, content)" in page
+    assert "idUpdate" not in page
+    assert "return droppable !== false" not in page
     assert "editor.setSelected(" not in page
     assert "editor.select(" in page
 
@@ -520,16 +524,28 @@ function assert(condition, message) {
         .filter((p) => p.textContent.trim() === 'Колонка 1')
         .pop();
       const column = columnText ? columnText.parentElement : null;
-      const aboutCount = doc.querySelectorAll('section#course-about').length;
-      const programCount = doc.querySelectorAll('section#course-program').length;
-      const suffixedIds = Array.from(doc.querySelectorAll('[id$="-2"]'))
+      const aboutSections = Array.from(
+        doc.querySelectorAll('section[id^="course-about"]')
+      ).map((section) => {
+        const title = section.querySelector('.section__title');
+        return {
+          id: section.id,
+          titleId: title ? title.id : null,
+          labelledBy: section.getAttribute('aria-labelledby'),
+        };
+      });
+      const allIds = Array.from(doc.querySelectorAll('[id]'))
         .map((el) => el.id);
+      const duplicateIds = allIds.filter(
+        (id, index) => allIds.indexOf(id) !== index
+      );
+      const aboutCount = aboutSections.length;
+      const programCount = doc.querySelectorAll('section#course-program').length;
       return {
         aboutId: about ? about.id : null,
         aboutCount,
-        aboutTitleIds: Array.from(
-          doc.querySelectorAll('section#course-about .section__title')
-        ).map((el) => el.id),
+        aboutSections,
+        duplicateIds,
         programId: program ? program.id : null,
         programCount,
         programInPhrasing: !!(program && program.closest('p, a')),
@@ -537,7 +553,6 @@ function assert(condition, message) {
         reviewsId: reviews ? reviews.id : null,
         reviewsInColumn: !!(reviews && column && reviews.parentElement === column),
         invalidNesting: doc.querySelectorAll('p section, a section').length,
-        suffixedIds,
       };
     }
 
@@ -622,8 +637,9 @@ function assert(condition, message) {
     assert(state.reviewsInColumn, 'После перезагрузки блок не внутри колонки');
     assert(state.invalidNesting === 0, 'После перезагрузки есть недопустимое вложение');
 
-    // Повторная вставка блока с тем же id в другое место: GrapesJS не должен
-    // переименовывать секцию и вложенные элементы в `-2`.
+    // Повторная вставка блока с тем же id в другое место: GrapesJS
+    // назначает копии уникальные id, а ссылки aria-labelledby должны
+    // указывать на заголовок именно этой копии.
     await page.evaluate(() => {
       const doc = document.querySelector('iframe').contentDocument;
       const title = doc.querySelector('.hero__title') || doc.querySelector('h1');
@@ -648,13 +664,237 @@ function assert(condition, message) {
     state = await page.evaluate(canvasState);
     assert(state.aboutCount === 2, `Ожидалось две секции «О курсе», найдено ${state.aboutCount}`);
     assert(
-      state.aboutTitleIds.length === 2 &&
-      state.aboutTitleIds.every((id) => id === 'course-about-title'),
-      `Заголовки повторного блока получили id ${JSON.stringify(state.aboutTitleIds)}`
+      state.duplicateIds.length === 0,
+      `В документе есть дублирующиеся id: ${JSON.stringify(state.duplicateIds)}`
     );
-    assert(state.suffixedIds.length === 0, `Найдены id с суффиксом -2: ${JSON.stringify(state.suffixedIds)}`);
+    const originalAbout = state.aboutSections.find(
+      (section) => section.id === 'course-about'
+    );
+    const copyAbout = state.aboutSections.find(
+      (section) => section.id !== 'course-about'
+    );
+    assert(originalAbout, 'Исходная секция «О курсе» потеряна');
+    assert(copyAbout, 'Не найдена копия «О курсе» с уникальным id');
+    assert(copyAbout.id && copyAbout.id !== originalAbout.id, `Копия получила id ${copyAbout.id}`);
+    assert(
+      copyAbout.titleId && copyAbout.titleId !== originalAbout.titleId,
+      `Заголовок копии получил неуникальный id ${copyAbout.titleId}`
+    );
+    assert(
+      originalAbout.labelledBy === originalAbout.titleId,
+      `aria-labelledby исходной секции ${originalAbout.labelledBy} не указывает на ${originalAbout.titleId}`
+    );
+    assert(
+      copyAbout.labelledBy === copyAbout.titleId,
+      `aria-labelledby копии ${copyAbout.labelledBy} не указывает на ${copyAbout.titleId}`
+    );
 
-    console.log(JSON.stringify(state));
+    const copyId = copyAbout.id;
+    // Независимое оформление копии через addStyle не должно менять
+    // исходную секцию (у обеих копий разные id и разные CSS-правила).
+    let styleState = await page.evaluate((copyId) => {
+      const editor = window.grapesjs.editors[0];
+      const copy = editor.getWrapper().find(`#${copyId}`)[0];
+      if (!copy) {
+        throw new Error(`Копия #${copyId} не найдена в реестре GrapesJS`);
+      }
+      editor.Css.setRule(`#${copyId}`, {
+        'background-color': 'rgb(12, 34, 56)',
+      });
+      return { css: editor.getCss() };
+    }, copyId);
+    await page.waitForTimeout(200);
+    styleState = await page.evaluate((copyId) => {
+      const editor = window.grapesjs.editors[0];
+      const doc = document.querySelector('iframe').contentDocument;
+      const view = doc.defaultView;
+      const originalEl = doc.querySelector('#course-about');
+      const copyEl = doc.querySelector(`#${copyId}`);
+      return {
+        originalBackground: view.getComputedStyle(originalEl).backgroundColor,
+        copyBackground: view.getComputedStyle(copyEl).backgroundColor,
+        css: editor.getCss(),
+      };
+    }, copyId);
+    assert(
+      styleState.copyBackground === 'rgb(12, 34, 56)',
+      `Оформление копии не применилось: ${styleState.copyBackground}, css: ${styleState.css.slice(-500)}`
+    );
+    assert(
+      styleState.originalBackground !== 'rgb(12, 34, 56)',
+      `Оформление копии задело исходную секцию: ${styleState.originalBackground}`
+    );
+    assert(
+      styleState.css.includes(`#${copyId}`),
+      'В CSS редактора нет правила для id копии'
+    );
+
+    await saveDraft();
+    await openEditor();
+    state = await page.evaluate(canvasState);
+    assert(state.aboutCount === 2, 'После сохранения пропала одна из копий «О курсе»');
+    assert(
+      state.duplicateIds.length === 0,
+      `После сохранения есть дублирующиеся id: ${JSON.stringify(state.duplicateIds)}`
+    );
+    const reloadedOriginal = state.aboutSections.find(
+      (section) => section.id === 'course-about'
+    );
+    const reloadedCopy = state.aboutSections.find(
+      (section) => section.id === copyId
+    );
+    assert(reloadedOriginal && reloadedCopy, 'После перезагрузки id копий изменились');
+    assert(
+      reloadedOriginal.labelledBy === reloadedOriginal.titleId,
+      'После перезагрузки aria-labelledby исходной секции сломана'
+    );
+    assert(
+      reloadedCopy.labelledBy === reloadedCopy.titleId,
+      'После перезагрузки aria-labelledby копии сломана'
+    );
+    styleState = await page.evaluate((copyId) => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const view = doc.defaultView;
+      const originalEl = doc.querySelector('#course-about');
+      const copyEl = doc.querySelector(`#${copyId}`);
+      return {
+        originalBackground: view.getComputedStyle(originalEl).backgroundColor,
+        copyBackground: view.getComputedStyle(copyEl).backgroundColor,
+      };
+    }, copyId);
+    assert(
+      styleState.copyBackground === 'rgb(12, 34, 56)',
+      'После перезагрузки оформление копии потерялось'
+    );
+    assert(
+      styleState.originalBackground !== 'rgb(12, 34, 56)',
+      'После перезагрузки исходная секция получила стиль копии'
+    );
+
+    // Удаление копии не должно удалять исходную секцию и её запись в
+    // реестре компонентов GrapesJS.
+    const removalState = await page.evaluate((copyId) => {
+      const editor = window.grapesjs.editors[0];
+      const copy = editor.getWrapper().find(`#${copyId}`)[0];
+      if (!copy) {
+        throw new Error(`Копия #${copyId} не найдена перед удалением`);
+      }
+      copy.remove();
+      const doc = document.querySelector('iframe').contentDocument;
+      const originalEl = doc.querySelector('#course-about');
+      const title = originalEl ? originalEl.querySelector('.section__title') : null;
+      return {
+        originalExists: !!originalEl,
+        copyExists: !!doc.querySelector(`#${copyId}`),
+        registryOriginal: editor.getWrapper().find('#course-about').length,
+        registryCopy: editor.getWrapper().find(`#${copyId}`).length,
+        originalTitleId: title ? title.id : null,
+        originalLabelledBy: originalEl ? originalEl.getAttribute('aria-labelledby') : null,
+      };
+    }, copyId);
+    assert(removalState.originalExists, 'Удаление копии удалило исходную секцию из DOM');
+    assert(!removalState.copyExists, 'Копия осталась в DOM после удаления');
+    assert(
+      removalState.registryOriginal === 1,
+      `В реестре GrapesJS ${removalState.registryOriginal} исходных секций вместо 1`
+    );
+    assert(
+      removalState.registryCopy === 0,
+      'В реестре GrapesJS осталась удалённая копия'
+    );
+    assert(
+      removalState.originalTitleId === 'course-about-title',
+      `У исходной секции сломали id заголовка: ${removalState.originalTitleId}`
+    );
+    assert(
+      removalState.originalLabelledBy === 'course-about-title',
+      `У исходной секции сломали aria-labelledby: ${removalState.originalLabelledBy}`
+    );
+
+    await saveDraft();
+    await openEditor();
+    state = await page.evaluate(canvasState);
+    assert(state.aboutCount === 1, `После удаления копии осталось ${state.aboutCount} секций «О курсе»`);
+    assert(
+      state.aboutSections[0] && state.aboutSections[0].id === 'course-about',
+      'После удаления копии исходная секция не сохранилась'
+    );
+    assert(
+      state.aboutSections[0].labelledBy === state.aboutSections[0].titleId,
+      'После удаления копии сломана aria-labelledby исходной секции'
+    );
+
+    // Выбранное изображение с `droppable: 0` не должно быть контейнером:
+    // блок встаёт после него, а не внутрь <img>.
+    await page.evaluate(() => {
+      const editor = window.grapesjs.editors[0];
+      editor.getWrapper().append(
+        '<img id="test-photo" alt="Тестовое фото" ' +
+        'src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" ' +
+        'style="display:block;width:100px;height:100px">'
+      );
+      const doc = document.querySelector('iframe').contentDocument;
+      const img = doc.querySelector('#test-photo');
+      if (!img) {
+        throw new Error('Тестовое изображение не добавлено');
+      }
+      img.scrollIntoView({ block: 'center' });
+      const rect = img.getBoundingClientRect();
+      const view = doc.defaultView;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        img.dispatchEvent(new view.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view,
+          button: 0,
+          clientX: rect.x + rect.width / 2,
+          clientY: rect.y + rect.height / 2,
+        }));
+      }
+    });
+    await page.waitForTimeout(300);
+    const selectedImage = await page.evaluate(() => {
+      const editor = window.grapesjs.editors[0];
+      const selected = editor.getSelected();
+      return {
+        tagName: selected ? selected.get('tagName') : null,
+        droppable: selected ? selected.get('droppable') : null,
+      };
+    });
+    assert(
+      selectedImage.tagName &&
+      String(selectedImage.tagName).toUpperCase() === 'IMG',
+      `Перед вставкой выбрано не изображение: ${selectedImage.tagName}`
+    );
+    assert(
+      selectedImage.droppable === 0,
+      `У image ожидалось droppable: 0, получено ${selectedImage.droppable}`
+    );
+    await clickBlock('Тарифы участия');
+    const imageState = await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const img = doc.querySelector('#test-photo');
+      const pricing = doc.querySelector('#course-pricing');
+      return {
+        imgExists: !!img,
+        pricingExists: !!pricing,
+        pricingInsideImg: !!(img && img.querySelector('section')),
+        pricingClosestImg: !!(pricing && pricing.closest('img')),
+        pricingAfterImg: !!(img && pricing && img.nextElementSibling === pricing),
+      };
+    });
+    assert(imageState.imgExists, 'Тестовое изображение пропало');
+    assert(imageState.pricingExists, 'Блок «Тарифы участия» не вставлен');
+    assert(
+      !imageState.pricingInsideImg && !imageState.pricingClosestImg,
+      'Секция вставлена внутрь <img>'
+    );
+    assert(
+      imageState.pricingAfterImg,
+      'Секция не встала сразу после выбранного изображения'
+    );
+
+    console.log(JSON.stringify({ state, imageState }));
   } finally {
     await browser.close();
   }
@@ -671,9 +911,11 @@ def test_editor_browser_insert_after_cta_and_into_column(tmp_path):
     Выбор ссылки CTA внутри `<p>` не должен приводить к вставке `<section>`
     внутрь абзаца: цель ищется по цепочке выбранный → родитель → обёртка,
     а строчные контейнеры отклоняются. Выбранная колонка при этом принимает
-    блок внутрь себя. После сохранения и повторного открытия редактора id
-    секций и структура сохраняются, а повторная вставка блока с тем же id
-    не добавляет суффикс `-2` ни секции, ни вложенным элементам.
+    блок внутрь себя. Повторная вставка блока с тем же id получает
+    уникальные id, а `aria-labelledby` копии переводится на её заголовок:
+    оформление, удаление и сохранение копий не задевают исходную секцию.
+    Выбранное изображение с `droppable: 0` не становится контейнером —
+    блок вставляется после него, а не внутрь `<img>`.
     """
     playwright = _find_node_playwright()
     if playwright is None:

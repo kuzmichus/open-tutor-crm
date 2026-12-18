@@ -252,7 +252,15 @@
                     var el = target.getEl && target.getEl();
                     return !!(el && el.matches(droppable));
                 }
-                return droppable !== false;
+                // Компонент без явного `droppable` наследует дефолт
+                // GrapesJS (`true`), а любое falsy-значение — `false`, `0`,
+                // пустую строку — значит «контейнер не принимает блок».
+                // У `image` в GrapesJS `droppable: 0`: прежняя проверка
+                // `droppable !== false` ошибочно вставляла в него секцию.
+                if (droppable === undefined || droppable === null) {
+                    return true;
+                }
+                return !!droppable;
             }
 
             // Встроенная вставка блока по клику (`appendOnClick`) в GrapesJS
@@ -294,16 +302,20 @@
                     at === undefined ? {} : {at: at}
                 );
                 if (added && added.length) {
-                    restoreIds(added, content);
+                    syncIdReferences(added, content);
                     editor.select(added[0], {scroll: true});
                 }
             }
 
-            // GrapesJS при вставке дубликата id (например, повторного блока
-            // «О курсе») переименовывает его в `course-about-2`. Кейс требует
-            // сохранять исходные id, поэтому после вставки возвращаем их из
-            // исходной разметки блока по порядку следования элементов.
-            function restoreIds(components, content) {
+            // GrapesJS при вставке дубликата сам назначает уникальные id
+            // (`course-about-2`, `course-about-title-2`), но не переносит
+            // ссылки на них: `aria-labelledby` копии продолжает указывать на
+            // заголовок исходной секции. Сопоставляем исходные id из
+            // разметки блока с фактическими id вставленных компонентов по
+            // порядку следования и обновляем IDREF-атрибуты копии. Сами id
+            // не трогаем — реестр GrapesJS и CSS-правила остаются
+            // независимыми для каждой копии.
+            function syncIdReferences(components, content) {
                 var parsed = new DOMParser().parseFromString(content, 'text/html');
                 var originalIds = [];
                 Array.prototype.forEach.call(
@@ -313,9 +325,14 @@
                     }
                 );
                 var targets = [];
+                var all = [];
                 function collect(item) {
-                    var attrs = item.getAttributes ? item.getAttributes() : {};
-                    if (attrs && attrs.id) {
+                    if (!item || !item.getAttributes) {
+                        return;
+                    }
+                    all.push(item);
+                    var attrs = item.getAttributes() || {};
+                    if (attrs.id) {
                         targets.push(item);
                     }
                     item.components().forEach(collect);
@@ -324,12 +341,49 @@
                 if (targets.length !== originalIds.length) {
                     return;
                 }
+                var idMap = {};
+                var changed = false;
                 targets.forEach(function (item, index) {
                     var originalId = originalIds[index];
-                    if (item.getId() === originalId) {
+                    var actualId = item.getId();
+                    if (actualId && actualId !== originalId) {
+                        idMap[originalId] = actualId;
+                        changed = true;
+                    }
+                });
+                if (!changed) {
+                    return;
+                }
+                var referenceAttrs = [
+                    'aria-labelledby', 'aria-describedby', 'aria-controls',
+                    'aria-owns', 'aria-activedescendant', 'aria-details',
+                    'aria-errormessage', 'for', 'headers', 'list', 'form'
+                ];
+                all.forEach(function (item) {
+                    var attrs = item.getAttributes() || {};
+                    var updates = {};
+                    var touched = false;
+                    referenceAttrs.forEach(function (attr) {
+                        var value = attrs[attr];
+                        if (typeof value !== 'string' || !value) {
+                            return;
+                        }
+                        var tokens = value.split(/\s+/);
+                        var mapped = tokens.map(function (token) {
+                            return Object.prototype.hasOwnProperty.call(
+                                idMap,
+                                token
+                            ) ? idMap[token] : token;
+                        });
+                        if (mapped.join(' ') !== tokens.join(' ')) {
+                            updates[attr] = mapped.join(' ');
+                            touched = true;
+                        }
+                    });
+                    if (!touched) {
                         return;
                     }
-                    item.setId(originalId, {idUpdate: true});
+                    item.addAttributes(updates);
                     var view = item.getView && item.getView();
                     if (view && view.updateAttributes) {
                         view.updateAttributes();
