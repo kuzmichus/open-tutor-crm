@@ -407,6 +407,9 @@ def test_editor_inserts_blocks_without_temp_id_suffix(client, owner):
     assert "function appendBlock(block)" in page
     assert "block.set('onClick', appendBlock)" in page
     assert "editor.Blocks.getAll().forEach(" in page
+    assert "function restoreIds(components, content)" in page
+    assert "editor.setSelected(" not in page
+    assert "editor.select(" in page
 
 
 def _find_node_playwright() -> tuple[str, str] | None:
@@ -517,14 +520,24 @@ function assert(condition, message) {
         .filter((p) => p.textContent.trim() === 'Колонка 1')
         .pop();
       const column = columnText ? columnText.parentElement : null;
+      const aboutCount = doc.querySelectorAll('section#course-about').length;
+      const programCount = doc.querySelectorAll('section#course-program').length;
+      const suffixedIds = Array.from(doc.querySelectorAll('[id$="-2"]'))
+        .map((el) => el.id);
       return {
         aboutId: about ? about.id : null,
+        aboutCount,
+        aboutTitleIds: Array.from(
+          doc.querySelectorAll('section#course-about .section__title')
+        ).map((el) => el.id),
         programId: program ? program.id : null,
+        programCount,
         programInPhrasing: !!(program && program.closest('p, a')),
         aboutNextIsProgram: !!(about && program && about.nextElementSibling === program),
         reviewsId: reviews ? reviews.id : null,
         reviewsInColumn: !!(reviews && column && reviews.parentElement === column),
         invalidNesting: doc.querySelectorAll('p section, a section').length,
+        suffixedIds,
       };
     }
 
@@ -609,6 +622,38 @@ function assert(condition, message) {
     assert(state.reviewsInColumn, 'После перезагрузки блок не внутри колонки');
     assert(state.invalidNesting === 0, 'После перезагрузки есть недопустимое вложение');
 
+    // Повторная вставка блока с тем же id в другое место: GrapesJS не должен
+    // переименовывать секцию и вложенные элементы в `-2`.
+    await page.evaluate(() => {
+      const doc = document.querySelector('iframe').contentDocument;
+      const title = doc.querySelector('.hero__title') || doc.querySelector('h1');
+      if (!title) {
+        throw new Error('Заголовок hero не найден');
+      }
+      const rect = title.getBoundingClientRect();
+      const view = doc.defaultView;
+      for (const type of ['mousedown', 'mouseup', 'click']) {
+        title.dispatchEvent(new view.MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          view,
+          button: 0,
+          clientX: rect.x + rect.width / 2,
+          clientY: rect.y + rect.height / 2,
+        }));
+      }
+    });
+    await page.waitForTimeout(300);
+    await clickBlock('О курсе');
+    state = await page.evaluate(canvasState);
+    assert(state.aboutCount === 2, `Ожидалось две секции «О курсе», найдено ${state.aboutCount}`);
+    assert(
+      state.aboutTitleIds.length === 2 &&
+      state.aboutTitleIds.every((id) => id === 'course-about-title'),
+      `Заголовки повторного блока получили id ${JSON.stringify(state.aboutTitleIds)}`
+    );
+    assert(state.suffixedIds.length === 0, `Найдены id с суффиксом -2: ${JSON.stringify(state.suffixedIds)}`);
+
     console.log(JSON.stringify(state));
   } finally {
     await browser.close();
@@ -627,7 +672,8 @@ def test_editor_browser_insert_after_cta_and_into_column(tmp_path):
     внутрь абзаца: цель ищется по цепочке выбранный → родитель → обёртка,
     а строчные контейнеры отклоняются. Выбранная колонка при этом принимает
     блок внутрь себя. После сохранения и повторного открытия редактора id
-    секций и структура сохраняются.
+    секций и структура сохраняются, а повторная вставка блока с тем же id
+    не добавляет суффикс `-2` ни секции, ни вложенным элементам.
     """
     playwright = _find_node_playwright()
     if playwright is None:

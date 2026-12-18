@@ -293,10 +293,48 @@
                     content,
                     at === undefined ? {} : {at: at}
                 );
-                var component = added && added[0];
-                if (component) {
-                    editor.setSelected(component, {scroll: true});
+                if (added && added.length) {
+                    restoreIds(added, content);
+                    editor.select(added[0], {scroll: true});
                 }
+            }
+
+            // GrapesJS при вставке дубликата id (например, повторного блока
+            // «О курсе») переименовывает его в `course-about-2`. Кейс требует
+            // сохранять исходные id, поэтому после вставки возвращаем их из
+            // исходной разметки блока по порядку следования элементов.
+            function restoreIds(components, content) {
+                var parsed = new DOMParser().parseFromString(content, 'text/html');
+                var originalIds = [];
+                Array.prototype.forEach.call(
+                    parsed.body.querySelectorAll('[id]'),
+                    function (el) {
+                        originalIds.push(el.getAttribute('id'));
+                    }
+                );
+                var targets = [];
+                function collect(item) {
+                    var attrs = item.getAttributes ? item.getAttributes() : {};
+                    if (attrs && attrs.id) {
+                        targets.push(item);
+                    }
+                    item.components().forEach(collect);
+                }
+                components.forEach(collect);
+                if (targets.length !== originalIds.length) {
+                    return;
+                }
+                targets.forEach(function (item, index) {
+                    var originalId = originalIds[index];
+                    if (item.getId() === originalId) {
+                        return;
+                    }
+                    item.setId(originalId, {idUpdate: true});
+                    var view = item.getView && item.getView();
+                    if (view && view.updateAttributes) {
+                        view.updateAttributes();
+                    }
+                });
             }
 
             editor.Blocks.getAll().forEach(function (block) {
