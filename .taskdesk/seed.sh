@@ -30,6 +30,49 @@ case "${TD_SEED_PRESET:-}" in
     ;;
 esac
 
+# Второй репетитор нужен для кейса изоляции CTA (TOCRM-C-410).
+uv run --no-sync python - <<'PY'
+from sqlalchemy import select
+
+from app.database import SessionLocal
+from app.tutor.models.tutor import Tutor
+from app.tutor.models.tutor_settings import TutorSettings
+from app.tutor.services.password_hasher import PasswordHasher
+from scripts.seed_demo import TUTOR_TIMEZONE
+
+with SessionLocal() as db:
+    existing = db.scalar(select(Tutor).where(Tutor.email == "second@example.com"))
+    if existing is None:
+        tutor = Tutor(
+            name="Второй Репетитор",
+            email="second@example.com",
+            password_hash=PasswordHasher().hash("12345678"),
+            phone="+7 927 000-00-02",
+            about="Репетитор по физике.",
+            subject="Физика",
+            experience="8 лет.",
+            timezone=TUTOR_TIMEZONE,
+        )
+        db.add(tutor)
+        db.flush()
+        db.add(
+            TutorSettings(
+                tutor_id=tutor.id,
+                reminder_offsets=[60, 1440],
+                digest_time="08:30",
+                workday_start="07:00",
+                workday_end="22:00",
+                default_lesson_duration=60,
+                default_lesson_price=1500,
+                quarter1_end="10-25",
+                quarter2_end="12-25",
+                quarter3_end="03-20",
+                quarter4_end="05-25",
+            )
+        )
+        db.commit()
+PY
+
 # Контракт кред (stands/seed): последняя непустая строка stdout — JSON.
 # Значения дублируют константы TUTOR_EMAIL/TUTOR_PASSWORD из
 # scripts/seed_demo.py — осознанно: парсить их в bash из питон-скрипта
