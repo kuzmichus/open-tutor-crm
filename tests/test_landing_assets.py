@@ -558,12 +558,16 @@ const Assets = {
 };
 
 const handlers = {};
+const Blocks = {
+  getAll: () => []
+};
 const editor = {
   on(name, fn) { (handlers[name] = handlers[name] || []).push(fn); },
   once() {},
   getHtml: () => '',
   getCss: () => '',
-  Assets
+  Assets,
+  Blocks
 };
 
 const clickHandlers = [];
