@@ -1,13 +1,17 @@
 """Тесты реестра шаблонов, формы и создания курсового лендинга.
 
-Проверяются: закрытый реестр шаблонов и заглушки `course`/`marathon`,
-валидация названия и слага (формат, резерв, занятость), неизвестный
-шаблон, успешное создание с черновиком, `HX-Redirect` для htmx и 303 без
-JS, ошибка рендера без файлов на диске, плашка создания и границы
-доступа (мульти-режим и сессия).
+Проверяются: закрытый реестр шаблонов, готовые шаблоны `course` и
+`marathon` (валидная разметка, секции, дизайн-система, CTA, экранирование
+названия, структурная различимость, круглый трип редактора), валидация
+названия и слага (формат, резерв, занятость), неизвестный шаблон,
+успешное создание с черновиком, `HX-Redirect` для htmx и 303 без JS,
+ошибка рендера без файлов на диске, плашка создания и границы доступа
+(мульти-режим и сессия).
 """
 
 import importlib
+import re
+from html.parser import HTMLParser
 
 import pytest
 
@@ -72,7 +76,7 @@ def _create(client, data, headers=None):
 
 
 # --------------------------------------------------------------------------
-# Реестр шаблонов и заглушки
+# Реестр шаблонов и готовые шаблоны
 # --------------------------------------------------------------------------
 
 
@@ -99,30 +103,264 @@ def test_registry_rejects_unknown_template():
         render_template_draft("unknown", title="Курс", tutor_id="t-1")
 
 
-@pytest.mark.parametrize("template_id", ["course", "marathon"])
-def test_stub_templates_render_full_document(template_id):
-    """Обе заглушки рендерят полный документ с демо-ссылкой без маркеров."""
-    html = render_template_draft(
+_VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+COURSE_BLOCK_IDS = (
+    "course-about",
+    "course-program",
+    "course-pricing",
+    "course-teacher",
+    "course-reviews",
+)
+
+# Обязательные секции шаблонов в требуемом порядке.
+EXPECTED_SECTIONS = {
+    "course": [
+        "course-about",
+        "course-program",
+        "course-pricing",
+        "course-teacher",
+        "course-reviews",
+        "faq",
+        "signup",
+    ],
+    "marathon": [
+        "course-about",
+        "course-program",
+        "course-teacher",
+        "course-reviews",
+        "course-pricing",
+        "signup",
+    ],
+}
+
+# Якоря шапки: только существующие секции конкретного шаблона.
+EXPECTED_ANCHORS = {
+    "course": {"#course-about", "#course-program", "#course-pricing", "#faq"},
+    "marathon": {
+        "#course-about",
+        "#course-program",
+        "#course-reviews",
+        "#course-pricing",
+    },
+}
+
+
+class _BalanceParser(HTMLParser):
+    """HTMLParser с проверкой стека: ловит незакрытые и плохо вложенные теги."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.errors: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in _VOID_TAGS:
+            self.stack.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        # Самозакрывающиеся SVG-элементы (<path .../>) стек не меняют.
+        return
+
+    def handle_endtag(self, tag):
+        if tag in _VOID_TAGS:
+            return
+        if not self.stack or self.stack[-1] != tag:
+            self.errors.append(f"</{tag}> при стеке {self.stack[-3:]}")
+            return
+        self.stack.pop()
+
+
+def _parse_document(html: str) -> _BalanceParser:
+    parser = _BalanceParser()
+    parser.feed(html)
+    parser.close()
+    return parser
+
+
+def _section_ids(html: str) -> list[str]:
+    """Упорядоченные id секций страницы."""
+    return re.findall(r'<section\b[^>]*\bid="([^"]+)"', html)
+
+
+def _rendered(template_id: str) -> str:
+    return render_template_draft(
         template_id, title="Курс Python", tutor_id="tutor-123"
     )
 
+
+@pytest.mark.parametrize("template_id", ["course", "marathon"])
+def test_template_renders_full_document(template_id):
+    """Шаблон рендерит валидный полный документ без лишних мета-тегов."""
+    html = _rendered(template_id)
+    parser = _parse_document(html)
+
     assert html.lstrip().lower().startswith("<!doctype html>")
-    assert "<style>" in html
+    assert parser.errors == []
+    assert parser.stack == []
+    assert html.count("<style>") == 1
+    assert html.index("<style>") < html.index("</head>")
     assert "<title>Курс Python</title>" in html
+    assert '<h1 class="hero__title" data-reveal>Курс Python</h1>' in html
+    assert 'name="description"' not in html
+    assert 'property="og:' not in html
+    assert html.count('name="viewport"') == 1
+
+    assert _section_ids(html) == EXPECTED_SECTIONS[template_id]
+    assert html.index('class="hero"') < html.index('id="course-about"')
+    assert html.index('id="signup"') < html.index("<footer")
+    if template_id == "marathon":
+        assert 'id="faq"' not in html
+    else:
+        assert 'id="faq"' in html
+
     assert 'href="/s/tutor-123"' in html
-    assert "{#" not in html
-    assert "#}" not in html
-    assert "ДЕМО" not in html
+    for forbidden in (
+        "{#",
+        "#}",
+        "ДЕМО",
+        "COURSE_CSS__",
+        "app.css",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "http://",
+        "https://",
+        "//cdn",
+    ):
+        assert forbidden not in html, forbidden
+
+    for font in (
+        "/static/fonts/geist-cyrillic.woff2",
+        "/static/fonts/geist-latin.woff2",
+        "/static/fonts/geist-latin-ext.woff2",
+    ):
+        assert font in html
+    assert ':root[data-theme="dark"]' in html
+    assert "prefers-color-scheme: dark" in html
+    assert html.count("landing-effects.js") == 1
+    assert html.count("landing-auth.js") == 1
+    assert html.index("landing-effects.js") < html.index("landing-auth.js")
+    assert "data-theme-toggle" in html
+    assert "theme-toggle__sun" in html
+    assert "theme-toggle__moon" in html
 
 
-def test_stub_template_escapes_title():
-    """`<script>` из названия экранируется в заглушке."""
+@pytest.mark.parametrize("template_id", ["course", "marathon"])
+def test_template_header_anchors_exist(template_id):
+    """Каждый якорь шапки ведёт на фактическую секцию этой страницы."""
+    html = _rendered(template_id)
+    header = re.search(r'<header class="header".*?</header>', html, re.S)
+    assert header is not None
+    anchors = set(re.findall(r'href="(#[^"]+)"', header.group(0)))
+
+    existing = {f"#{section_id}" for section_id in _section_ids(html)}
+    assert anchors == EXPECTED_ANCHORS[template_id]
+    assert anchors <= existing
+
+
+@pytest.mark.parametrize("template_id", ["course", "marathon"])
+def test_template_escapes_title_in_title_and_h1(template_id):
+    """`<script>` из названия экранируется и в `<title>`, и в `<h1>`."""
     html = render_template_draft(
-        "course", title="<script>alert(1)</script>", tutor_id="t-1"
+        template_id, title="<script>alert(1)</script>", tutor_id="t-1"
     )
+    escaped = "&lt;script&gt;alert(1)&lt;/script&gt;"
 
     assert "<script>alert(1)</script>" not in html
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert f"<title>{escaped}</title>" in html
+    assert f">{escaped}</h1>" in html
+
+
+def test_templates_are_distinct_by_structure():
+    """Шаблоны различимы по составу и порядку секций, а не по текстам."""
+    course = _rendered("course")
+    marathon = _rendered("marathon")
+
+    assert _section_ids(course) == EXPECTED_SECTIONS["course"]
+    assert _section_ids(marathon) == EXPECTED_SECTIONS["marathon"]
+    assert _section_ids(course) != _section_ids(marathon)
+    assert 'id="faq"' in course
+    assert 'id="faq"' not in marathon
+
+    # Порядок различается: у курса тарифы выше преподавателя, у марафона —
+    # ниже отзывов; список id не совпадает даже без текстов.
+    assert course.index('id="course-pricing"') < course.index(
+        'id="course-teacher"'
+    )
+    assert marathon.index('id="course-teacher"') < marathon.index(
+        'id="course-reviews"'
+    )
+    assert marathon.index('id="course-reviews"') < marathon.index(
+        'id="course-pricing"'
+    )
+
+    # Оба используют id и классы пяти курсовых блоков.
+    for html in (course, marathon):
+        for block_id in COURSE_BLOCK_IDS:
+            assert f'id="{block_id}"' in html
+        for class_name in (
+            'class="education"',
+            'class="steps"',
+            'class="pricing"',
+            'class="about__media"',
+            'class="reviews"',
+            'class="plan plan--popular"',
+        ):
+            assert class_name in html
+
+
+@pytest.mark.parametrize("template_id", ["course", "marathon"])
+def test_template_survives_editor_round_trip(template_id, client, owner, landing_root):
+    """Черновик шаблона переживает загрузку в редактор и сохранение."""
+    draft = _rendered(template_id)
+    storage = LandingStorage(landing_root)
+    storage.save_draft(draft)
+
+    payload = _draft_payload(client.get("/tutor/landing/editor"))
+    response = client.post(
+        "/tutor/landing/draft",
+        json={"html": payload["body"], "css": payload["css"]},
+    )
+    assert response.status_code == 200
+
+    saved = storage.read_draft_html()
+    assert saved.lstrip().lower().startswith("<!doctype html>")
+    assert saved.count("<style>") == 1
+    assert _section_ids(saved) == EXPECTED_SECTIONS[template_id]
+    assert 'href="/s/tutor-123"' in saved
+    assert '<h1 class="hero__title" data-reveal>Курс Python</h1>' in saved
+    assert saved.count("landing-effects.js") == 1
+    assert saved.count("landing-auth.js") == 1
+    assert "background: var(" not in saved
+    assert "background-color: var(--bg)" in saved
+
+
+def _draft_payload(response):
+    """Достаёт JSON черновика из `<script id="landing-draft">`."""
+    import json
+
+    match = re.search(
+        r'<script type="application/json" id="landing-draft">(.*?)</script>',
+        response.text,
+        re.DOTALL,
+    )
+    assert match is not None, "JSON черновика не найден в странице редактора"
+    return json.loads(match.group(1))
 
 
 # --------------------------------------------------------------------------
