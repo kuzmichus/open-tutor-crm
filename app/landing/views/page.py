@@ -100,15 +100,23 @@ def _is_course_slug(slug: str) -> bool:
     return bool(slug) and slug != MAIN_SLUG and not validate_slug(slug)
 
 
-def _status_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
+def _status_message(
+    status: str,
+    slug: str,
+    landings: list[LandingMeta],
+    *,
+    slug_provided: bool,
+) -> str:
     """Плашка по `?status=` и `?slug=`; пустая строка — не показывать.
 
-    Для главного (пустой слаг или `main`) сохраняются прежние тексты.
-    Явно переданный невалидный или зарезервированный слаг — это не главный
-    лендинг: плашку не показываем, иначе сообщение из подделанной query-строки
-    выглядело бы успехом. Для курсового тексты содержат `/lp/<slug>`, но
-    показываются только если слаг есть среди лендингов. Исключение —
-    `deleted`: лендинга уже нет, поэтому хватает валидного формата слага.
+    Прежние тексты главного лендинга показываются только когда `slug`
+    вообще не передан: действия с главным редиректят без него. Явно
+    переданный пустой, `main`, невалидный или зарезервированный слаг — это
+    не главный лендинг, и плашку показывать нельзя, иначе сообщение из
+    подделанной query-строки выглядело бы успехом. Для курсового тексты
+    содержат `/lp/<slug>`, но показываются только если слаг есть среди
+    лендингов. Исключение — `deleted`: лендинга уже нет, поэтому хватает
+    валидного формата слага.
     """
     if status == "created":
         if not _is_course_slug(slug):
@@ -120,7 +128,7 @@ def _status_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
             return ""
         return f"Лендинг создан: /lp/{slug}"
 
-    if slug in ("", MAIN_SLUG):
+    if not slug_provided:
         return _STATUS_MESSAGES.get(status, "")
 
     if not _is_course_slug(slug):
@@ -163,7 +171,14 @@ def landing_page(
     items = [_landing_item(meta) for meta in landings]
     main_item = items[0]
     course_items = items[1:]
-    message = _status_message(status, slug, landings)
+    message = _status_message(
+        status,
+        slug,
+        landings,
+        # Отличаем отсутствие параметра от явного `?slug=main` или
+        # `?slug=`: только отсутствие означает действие с главным.
+        slug_provided="slug" in request.query_params,
+    )
 
     return templates.TemplateResponse(
         request,

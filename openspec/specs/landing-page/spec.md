@@ -1179,9 +1179,10 @@ var(...)` SHALL быть развёрнуто в `background-color: var(...)`.
 (ошибка), `renamed` — «Слаг изменён — страница доступна по /lp/<slug>.»,
 `deleted` — «Лендинг /lp/<slug> удалён.». Плашка `deleted` SHALL
 показываться при валидном курсовом слаге (лендинга уже нет); остальные — при
-наличии такого слага среди лендингов. При невалидном или зарезервированном
-слаге плашка MUST NOT показываться. После действий с главным лендингом
-редирект и тексты остаются прежними, без `slug`.
+наличии такого слага среди лендингов. При явно переданном `slug` (пустом,
+`main`, невалидном или зарезервированном) плашка MUST NOT показываться и
+тексты главного лендинга MUST NOT подставляться. После действий с главным
+лендингом редирект и тексты остаются прежними, без `slug`.
 
 #### Scenario: Известный слаг
 - **WHEN** открыта `/tutor/landing?status=created&slug=python-course`, и лендинг `python-course` есть в списке
@@ -1202,6 +1203,14 @@ var(...)` SHALL быть развёрнуто в `background-color: var(...)`.
 #### Scenario: Плашка с невалидным слагом
 - **WHEN** открыта `/tutor/landing?status=deleted&slug=../secret` или с зарезервированным слагом
 - **THEN** плашка не показывается
+
+#### Scenario: Явный пустой слаг или main
+- **WHEN** открыта `/tutor/landing?status=published&slug=` или `?status=published&slug=main`
+- **THEN** плашка не показывается, текст главного лендинга не подставляется
+
+#### Scenario: Действие с главным без слага
+- **WHEN** после действия с главным открыта `/tutor/landing?status=published` без параметра `slug`
+- **THEN** показывается прежняя плашка главного лендинга
 
 #### Scenario: Плашка курсового с адресом
 - **WHEN** после публикации курсового открыта `/tutor/landing?status=published&slug=python-course`
@@ -1405,9 +1414,9 @@ CSS-переменные `default_page.html.j2`, без новых правил 
 работать только в сингл-режиме (иначе 404). Для существующего курсового
 лендинга роут SHALL удалять весь его каталог (`draft.html`, `index.html`,
 `index.prev.html`, `meta.json`), MUST NOT трогать общий `assets/` и другие
-лендинги и после успеха отвечать 303 на
-`/tutor/landing?status=deleted&slug=<slug>`. После удаления `/lp/<slug>`
-отвечает 404, а слаг свободен для создания.
+лендинги. После успеха htmx SHALL получать `HX-Redirect` на
+`/tutor/landing?status=deleted&slug=<slug>`, а обычная форма — 303 туда же.
+После удаления `/lp/<slug>` отвечает 404, а слаг свободен для создания.
 
 #### Scenario: Успешное удаление
 - **WHEN** репетитор подтверждает удаление курсового лендинга `python-course`
@@ -1420,6 +1429,10 @@ CSS-переменные `default_page.html.j2`, без новых правил 
 #### Scenario: Плашка после удаления
 - **WHEN** после удачного удаления выполнен редирект
 - **THEN** адрес `/tutor/landing?status=deleted&slug=python-course` показывает плашку «Лендинг /lp/python-course удалён.»
+
+#### Scenario: Удаление через htmx
+- **WHEN** htmx отправляет `POST /tutor/landing/delete?slug=python-course` с заголовком `HX-Request: true`
+- **THEN** ответ 200 содержит `HX-Redirect: /tutor/landing?status=deleted&slug=python-course`, а каталог удалён
 
 ### Requirement: Отказы и подтверждение удаления курсового лендинга
 

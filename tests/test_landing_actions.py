@@ -355,6 +355,25 @@ def test_delete_course_removes_catalog_and_frees_slug(
     assert (landing_root / "python-course").is_dir()
 
 
+def test_delete_uses_hx_redirect_for_htmx(client, owner, landing_root):
+    """htmx получает `HX-Redirect` на список с плашкой `deleted`."""
+    _course("python-course")
+
+    response = client.post(
+        "/tutor/landing/delete",
+        params={"slug": "python-course"},
+        headers={"HX-Request": "true"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["hx-redirect"] == (
+        "/tutor/landing?status=deleted&slug=python-course"
+    )
+    assert "location" not in response.headers
+    assert not (landing_root / "python-course").exists()
+
+
 def test_delete_main_and_unknown_are_404(client, owner, landing_root):
     """Главный, неизвестный и каталог без меты удалить нельзя."""
     LandingStorage(landing_root).save_draft("<p>главная</p>")
@@ -814,7 +833,7 @@ def test_banners_are_not_shown_for_unknown_or_invalid_slug(
 
 
 def test_invalid_slug_does_not_show_main_banner(client, owner, landing_root):
-    """Невалидный или зарезервированный слаг — не главный: плашки нет."""
+    """Явный невалидный, пустой или зарезервированный слаг — не главный."""
     _course("python-course")
     main_texts = (
         "Страница опубликована — она открывается на главной.",
@@ -824,7 +843,7 @@ def test_invalid_slug_does_not_show_main_banner(client, owner, landing_root):
     )
 
     for status in ("published", "unpublished", "reset", "no-draft"):
-        for slug in ("../secret", "assets", "lp", "Python"):
+        for slug in ("", "main", "../secret", "assets", "lp", "Python"):
             page = _page_html(client, status=status, slug=slug)
             for text in main_texts:
                 assert text not in page, (status, slug, text)
