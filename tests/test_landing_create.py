@@ -234,6 +234,7 @@ def test_template_renders_full_document(template_id):
         "{#",
         "#}",
         "ДЕМО",
+        "COURSE_CSS__",
         "app.css",
         "fonts.googleapis.com",
         "fonts.gstatic.com",
