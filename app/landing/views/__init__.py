@@ -13,18 +13,25 @@ from fastapi import APIRouter
 from app.landing.views import (
     assets,
     create_landing,
+    delete_landing,
     editor,
     new_landing,
     page,
     public_page,
+    rename_landing,
+    rename_landing_submit,
 )
 
 router = APIRouter()
 
 router.include_router(assets.router)
 router.include_router(public_page.router)
-# Статический `/tutor/landing/new` — до маршрутов с параметрами.
+# Статические `/tutor/landing/new`, `/rename`, `/delete` — до маршрутов
+# с параметрами.
 router.include_router(new_landing.router)
 router.include_router(create_landing.router)
+router.include_router(rename_landing.router)
+router.include_router(rename_landing_submit.router)
+router.include_router(delete_landing.router)
 router.include_router(page.router)
 router.include_router(editor.router)

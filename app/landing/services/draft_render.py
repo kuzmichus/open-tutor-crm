@@ -22,7 +22,7 @@
 эффекты должны выставить тему до первой отрисовки.
 """
 
-import html
+import html as html_lib
 import re
 
 # Служебные теги скриптов на опубликованной странице и их маркеры.
@@ -328,7 +328,7 @@ def default_title(tutor) -> str:
     что у шаблона по умолчанию.
     """
     name = (tutor.name or "").strip()
-    return html.escape(f"{name} — репетитор", quote=False)
+    return html_lib.escape(f"{name} — репетитор", quote=False)
 
 
 def build_document(
@@ -395,13 +395,15 @@ def render_draft_document(
     html: str,
     css: str,
     existing_html: str | None = None,
+    fallback_title: str | None = None,
 ) -> str:
     """Собирает итоговый `draft.html` для сохранения из редактора.
 
     `html` — содержимое тела от `editor.getHtml()`, `css` — от
     `editor.getCss()`. Заголовок и служебные `<meta>` берутся из текущего
     черновика, чтобы правка тела не сбрасывала их; если черновика нет или
-    заголовок пуст — подставляется «{имя} — репетитор».
+    заголовок пуст — подставляется `fallback_title` (название курсового
+    лендинга из `meta.json`) или, для главного, «{имя} — репетитор».
 
     `editor.getHtml()` возвращает компонент-обёртку `<body>…</body>`
     (GrapesJS всегда оборачивает компоненты в body). Обёртка снимается,
@@ -413,7 +415,10 @@ def render_draft_document(
         body = body_match.group(1)
     title = extract_title(existing_html) if existing_html else None
     if title is None:
-        title = default_title(tutor)
+        if fallback_title is not None:
+            title = html_lib.escape(fallback_title, quote=False)
+        else:
+            title = default_title(tutor)
     description = (
         extract_meta_description(existing_html) if existing_html else None
     )

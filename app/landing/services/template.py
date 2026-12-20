@@ -17,6 +17,7 @@
 
 from decimal import Decimal
 
+from app.landing.services.landing_meta import MAIN_SLUG, LandingMeta
 from app.landing.services.storage import LandingStorage, get_storage
 from app.slot.services.public_link import PUBLIC_PREFIX
 from app.tutor.models.tutor import Tutor
@@ -120,6 +121,55 @@ def save_default_draft(tutor: Tutor) -> str:
     html = render_default_page(tutor)
     get_storage().save_draft(html)
     return html
+
+
+def course_template_available(meta: LandingMeta) -> bool:
+    """True, если шаблон курсового есть в реестре и его файл на месте.
+
+    Шаблон мог быть переименован или удалён вручную, а мета осталась:
+    редактор без черновика не должен создавать файлы «на глаз», а `reset` —
+    затирать правки. Проверка файла идёт через общее Jinja-окружение, чтобы
+    учитывать ровно те каталоги шаблонов, что видит `render_template_draft`.
+    """
+    from app.landing.services.template_registry import (
+        get_template,
+        is_available_template,
+    )
+    from app.templating import templates
+
+    if not is_available_template(meta.template):
+        return False
+    entry = get_template(meta.template)
+    assert entry is not None
+    try:
+        templates.env.get_template(entry.filename)
+    except Exception:
+        return False
+    return True
+
+
+def render_course_draft(meta: LandingMeta, *, tutor_id: str) -> str | None:
+    """Черновик курсового по `meta.template` и `meta.title`; `None` — нет шаблона.
+
+    Название берётся из меты, а не из профиля репетитора: у курсового
+    лендинга своё имя, и шаблон профиля сюда не подмешивается.
+    """
+    from app.landing.services.template_registry import render_template_draft
+
+    if not course_template_available(meta):
+        return None
+    return render_template_draft(meta.template, title=meta.title, tutor_id=tutor_id)
+
+
+def save_course_draft(
+    storage: LandingStorage, meta: LandingMeta, tutor_id: str
+) -> bool:
+    """Перезаписывает черновик курсового его шаблоном; `False` — шаблон недоступен."""
+    html = render_course_draft(meta, tutor_id=tutor_id)
+    if html is None:
+        return False
+    storage.save_draft(html)
+    return True
 
 
 def page_state(storage: LandingStorage) -> dict:

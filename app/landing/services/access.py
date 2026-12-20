@@ -15,10 +15,12 @@
 
 from pathlib import Path
 
+from fastapi import HTTPException
+
 from app.config import settings
-from app.landing.services.landing_meta import MAIN_SLUG
+from app.landing.services.landing_meta import MAIN_SLUG, LandingMeta
 from app.landing.services.slug import validate_slug
-from app.landing.services.storage import get_storage
+from app.landing.services.storage import LandingStorage, get_storage
 
 
 def landing_enabled() -> bool:
@@ -45,3 +47,39 @@ def published_landing(slug: str = MAIN_SLUG) -> Path | None:
     if slug != MAIN_SLUG and storage.read_meta() is None:
         return None
     return storage.index_path if storage.has_published() else None
+
+
+def resolve_landing(slug: str = "") -> tuple[LandingStorage, LandingMeta]:
+    """Хранилище и мета лендинга для управляющего маршрута (`?slug=`).
+
+    Пустой слаг и `main` — главный лендинг (обратная совместимость прежних
+    адресов без параметра). Курсовой слаг проверяется `validate_slug` до
+    превращения в путь, а каталог без читаемой `meta.json` лендингом не
+    считается. Любой отказ — 404: невалидный, неизвестный и зарезервированный
+    слаг неразличимы, и диск при отказе не меняется.
+    """
+    if not slug or slug == MAIN_SLUG:
+        storage = get_storage(MAIN_SLUG)
+        meta = storage.read_meta()
+        # У главного мета есть всегда: без файла — мета по умолчанию.
+        assert meta is not None
+        return storage, meta
+    if validate_slug(slug):
+        raise HTTPException(status_code=404)
+    storage = get_storage(slug)
+    meta = storage.read_meta()
+    if meta is None:
+        raise HTTPException(status_code=404)
+    return storage, meta
+
+
+def resolve_course_landing(slug: str = "") -> tuple[LandingStorage, LandingMeta]:
+    """Курсовой лендинг для удаления и смены слага.
+
+    Главный лендинг (пустой слаг или `main`) этими действиями не трогается:
+    удалять `/` и менять его внутренний слаг нельзя — 404, как и для любого
+    другого отказа.
+    """
+    if not slug or slug == MAIN_SLUG:
+        raise HTTPException(status_code=404)
+    return resolve_landing(slug)

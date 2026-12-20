@@ -24,12 +24,14 @@ from sqlalchemy.orm import Session
 
 from app.common.access import LoginRequired, require_tutor_id
 from app.database import get_db
-from app.landing.services.access import landing_enabled
+from app.landing.services.access import landing_enabled, resolve_landing
 from app.landing.services.landing_meta import MAIN_SLUG, LandingMeta
+from app.landing.services.slug import validate_slug
 from app.landing.services.storage import get_storage, list_landings
 from app.landing.services.template import (
     STATUS_PUBLISHED,
     page_state,
+    save_course_draft,
     save_default_draft,
 )
 from app.templating import templates
@@ -39,8 +41,9 @@ router = APIRouter()
 
 LANDING_URL = "/tutor/landing"
 
-# Плашки после действий: `?status=` — значение из редиректа, текст — то,
-# что видит репетитор. Неизвестное значение не показывает ничего.
+# Плашки после действий главного лендинга: `?status=` — значение из
+# редиректа, текст — то, что видит репетитор. Неизвестное значение не
+# показывает ничего.
 _STATUS_MESSAGES = {
     STATUS_PUBLISHED: "Страница опубликована — она открывается на главной.",
     "unpublished": "Страница снята с публикации.",
@@ -48,8 +51,21 @@ _STATUS_MESSAGES = {
     "no-draft": "Черновика пока нет — сначала создайте его из профиля.",
 }
 
-# «no-draft» — не успех, а подсказка: показываем как ошибку.
-_ERROR_STATUSES = frozenset({"no-draft"})
+# Плашки после действий курсового лендинга: текст указывает адрес
+# `/lp/<slug>`, чтобы репетитор видел, где открывается страница.
+_COURSE_STATUS_MESSAGES = {
+    STATUS_PUBLISHED: "Страница опубликована — она открывается на /lp/{slug}.",
+    "unpublished": "Страница снята с публикации (/lp/{slug}).",
+    "reset": "Черновик создан заново из шаблона лендинга.",
+    "reset-unavailable": "Шаблон лендинга недоступен — черновик не изменён.",
+    "no-draft": "Черновика пока нет — сначала создайте его из профиля.",
+    "renamed": "Слаг изменён — страница доступна по /lp/{slug}.",
+    "deleted": "Лендинг /lp/{slug} удалён.",
+}
+
+# «no-draft» и «reset-unavailable» — не успех, а подсказка/ошибка:
+# показываем как ошибку.
+_ERROR_STATUSES = frozenset({"no-draft", "reset-unavailable"})
 
 
 def _ensure_landing_enabled() -> None:
@@ -79,18 +95,48 @@ def _landing_item(meta: LandingMeta) -> dict:
     }
 
 
-def _created_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
-    """Плашка создания только для слага, который есть среди курсовых."""
-    if status != "created":
+def _is_course_slug(slug: str) -> bool:
+    """True, если `slug` — валидный курсовой слаг (не пустой и не `main`)."""
+    return bool(slug) and slug != MAIN_SLUG and not validate_slug(slug)
+
+
+def _status_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
+    """Плашка по `?status=` и `?slug=`; пустая строка — не показывать.
+
+    Для главного (без слага) сохраняются прежние тексты. Для курсового
+    тексты содержат `/lp/<slug>`, но показываются только если слаг есть
+    среди лендингов: иначе сообщение из query-строки можно было бы
+    подделать. Исключение — `deleted`: лендинга уже нет, поэтому хватает
+    валидного формата слага.
+    """
+    if status == "created":
+        if not _is_course_slug(slug):
+            return ""
+        course_slugs = {
+            meta.slug for meta in landings if meta.slug != MAIN_SLUG
+        }
+        if slug not in course_slugs:
+            return ""
+        return f"Лендинг создан: /lp/{slug}"
+
+    if not _is_course_slug(slug):
         return _STATUS_MESSAGES.get(status, "")
-    if not slug:
+
+    if status == "deleted":
+        return f"Лендинг /lp/{slug} удалён."
+
+    if slug not in {meta.slug for meta in landings}:
         return ""
-    course_slugs = {
-        meta.slug for meta in landings if meta.slug != MAIN_SLUG
-    }
-    if slug not in course_slugs:
-        return ""
-    return f"Лендинг создан: /lp/{slug}"
+    template = _COURSE_STATUS_MESSAGES.get(status)
+    return template.format(slug=slug) if template else ""
+
+
+def _status_redirect(status: str, storage) -> RedirectResponse:
+    """303 на список; курсовому добавляется `slug`, главному — нет."""
+    url = f"{LANDING_URL}?status={status}"
+    if storage.slug != MAIN_SLUG:
+        url += f"&slug={storage.slug}"
+    return RedirectResponse(url=url, status_code=303)
 
 
 @router.get(LANDING_URL, response_class=HTMLResponse)
@@ -113,7 +159,7 @@ def landing_page(
     items = [_landing_item(meta) for meta in landings]
     main_item = items[0]
     course_items = items[1:]
-    message = _created_message(status, slug, landings)
+    message = _status_message(status, slug, landings)
 
     return templates.TemplateResponse(
         request,
@@ -132,10 +178,14 @@ def landing_page(
 
 
 @router.get(f"{LANDING_URL}/preview", response_class=FileResponse)
-def landing_preview() -> FileResponse:
-    """Черновик как есть; нет черновика — 404."""
+def landing_preview(
+    slug: str = "",
+    tutor_id: str = Depends(require_tutor_id),
+) -> FileResponse:
+    """Черновик выбранного лендинга; нет черновика — 404."""
     _ensure_landing_enabled()
-    path = get_storage().draft_path
+    storage, _ = resolve_landing(slug)
+    path = storage.draft_path
     if not path.is_file():
         raise HTTPException(status_code=404)
     # Черновик меняется при каждой правке, поэтому браузер обязан
@@ -149,36 +199,45 @@ def landing_preview() -> FileResponse:
 
 @router.post(f"{LANDING_URL}/publish")
 def landing_publish(
+    slug: str = "",
     tutor_id: str = Depends(require_tutor_id),
 ) -> RedirectResponse:
     """Публикует черновик; публиковать нечего — подсказка, а не ошибка."""
     _ensure_landing_enabled()
-    published = get_storage().publish()
+    storage, _ = resolve_landing(slug)
+    published = storage.publish()
     status = STATUS_PUBLISHED if published else "no-draft"
-    return RedirectResponse(
-        url=f"{LANDING_URL}?status={status}", status_code=303
-    )
+    return _status_redirect(status, storage)
 
 
 @router.post(f"{LANDING_URL}/unpublish")
 def landing_unpublish(
+    slug: str = "",
     tutor_id: str = Depends(require_tutor_id),
 ) -> RedirectResponse:
     """Снимает страницу с публикации, не трогая черновик и бэкап."""
     _ensure_landing_enabled()
-    get_storage().unpublish()
-    return RedirectResponse(
-        url=f"{LANDING_URL}?status=unpublished", status_code=303
-    )
+    storage, _ = resolve_landing(slug)
+    storage.unpublish()
+    return _status_redirect("unpublished", storage)
 
 
 @router.post(f"{LANDING_URL}/reset")
 def landing_reset(
+    slug: str = "",
     db: Session = Depends(get_db),
     tutor_id: str = Depends(require_tutor_id),
 ) -> RedirectResponse:
-    """Перезаписывает черновик шаблоном из профиля (или создаёт первый)."""
+    """Перезаписывает черновик шаблоном профиля или самого лендинга."""
     _ensure_landing_enabled()
     tutor = _tutor_or_login(db, tutor_id)
-    save_default_draft(tutor)
-    return RedirectResponse(url=f"{LANDING_URL}?status=reset", status_code=303)
+    storage, meta = resolve_landing(slug)
+    if storage.slug == MAIN_SLUG:
+        save_default_draft(tutor)
+        status = "reset"
+    elif save_course_draft(storage, meta, tutor.id):
+        status = "reset"
+    else:
+        # Шаблон курсового недоступен: черновик не трогаем, сообщаем ошибкой.
+        status = "reset-unavailable"
+    return _status_redirect(status, storage)

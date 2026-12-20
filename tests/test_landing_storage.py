@@ -21,12 +21,16 @@ from app.landing.services.landing_meta import (
 from app.landing.services.storage import (
     ALLOWED_ASSET_EXTENSIONS,
     ERROR_SLUG_TAKEN,
+    ERROR_SLUG_UNCHANGED,
     LandingStorage,
     create_landing,
+    delete_landing,
     get_landing,
     is_asset_name,
+    is_slug_taken,
     is_valid_asset_content,
     list_landings,
+    rename_landing,
 )
 
 # --------------------------------------------------------------------------
@@ -694,6 +698,137 @@ def test_get_landing_returns_meta_or_none(landing_root):
     created = create_landing("python-course", "Курс", "course")
 
     assert get_landing("python-course") == created
+
+
+# --------------------------------------------------------------------------
+# Удаление и смена слага курсового лендинга
+# --------------------------------------------------------------------------
+
+def test_delete_landing_removes_catalog_and_frees_slug(landing_root):
+    """Удаление убирает каталог целиком, оставляя ассеты и другие лендинги."""
+    main = LandingStorage(landing_root)
+    main.save_draft("главная")
+    main.publish()
+    asset = main.save_asset("a.png", b"\x89PNG")
+    create_landing("python-course", "Курс Python", "course", draft_html="<p>1</p>")
+    course = LandingStorage(landing_root, "python-course")
+    course.publish()
+
+    delete_landing("python-course")
+
+    assert not course.landing_dir.exists()
+    assert (landing_root / "assets" / asset).is_file()
+    assert main.has_published() is True
+    assert main.read_draft_html() == "главная"
+    # Слаг снова свободен: каталога больше нет.
+    assert is_slug_taken("python-course") is False
+    create_landing("python-course", "Новый курс", "course")
+
+
+@pytest.mark.parametrize(
+    "slug", ["main", "assets", "lp", "Python", "unknown-course"]
+)
+def test_delete_landing_rejects_main_invalid_and_unknown(landing_root, slug):
+    """Главный, зарезервированный, невалидный и неизвестный слаг — отказ."""
+    create_landing("python-course", "Курс", "course")
+
+    with pytest.raises(ValueError):
+        delete_landing(slug)
+
+    assert (landing_root / "python-course").is_dir()
+
+
+def test_delete_landing_keeps_directory_without_meta(landing_root):
+    """Каталог без читаемой меты не считается лендингом и не удаляется."""
+    landing_root.mkdir(parents=True)
+    (landing_root / "manual-course").mkdir()
+
+    with pytest.raises(ValueError):
+        delete_landing("manual-course")
+
+    assert (landing_root / "manual-course").is_dir()
+
+
+def test_rename_landing_moves_catalog_and_updates_meta(landing_root):
+    """Переименование переносит все файлы и обновляет `slug` в мете."""
+    created = create_landing(
+        "python-course", "Курс Python", "course", draft_html="<p>черновик</p>"
+    )
+    storage = LandingStorage(landing_root, "python-course")
+    storage.publish()
+    storage.save_draft("<p>вторая</p>")
+    storage.publish()
+
+    renamed = rename_landing("python-course", "python-pro")
+
+    old = LandingStorage(landing_root, "python-course")
+    new = LandingStorage(landing_root, "python-pro")
+    assert not old.landing_dir.exists()
+    assert new.draft_path.read_text(encoding="utf-8") == "<p>вторая</p>"
+    assert new.index_path.is_file()
+    assert new.prev_path.is_file()
+    assert renamed.slug == "python-pro"
+    assert renamed.title == created.title
+    assert renamed.template == created.template
+    assert renamed.created_at == created.created_at
+    raw = json.loads(new.meta_path.read_text(encoding="utf-8"))
+    assert raw == {
+        "slug": "python-pro",
+        "title": "Курс Python",
+        "template": "course",
+        "created_at": created.created_at.isoformat(),
+    }
+
+
+def test_rename_landing_rejects_same_and_taken_slug(landing_root):
+    """Тот же слаг и занятый каталог — ошибки, диск не меняется."""
+    create_landing("python-course", "Курс Python", "course")
+    create_landing("other-course", "Другой курс", "course")
+    before = (landing_root / "python-course" / "meta.json").read_text(
+        encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_UNCHANGED):
+        rename_landing("python-course", "python-course")
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        rename_landing("python-course", "other-course")
+
+    assert (landing_root / "python-course" / "meta.json").read_text(
+        encoding="utf-8"
+    ) == before
+    assert (landing_root / "other-course").is_dir()
+
+
+def test_rename_landing_catches_race_without_overwriting(landing_root, monkeypatch):
+    """Каталог, появившийся между проверкой и переносом, не перезаписывается."""
+    create_landing("python-course", "Курс Python", "course")
+    race_dir = landing_root / "python-pro"
+    race_dir.mkdir()
+    (race_dir / "meta.json").write_text("чужое", encoding="utf-8")
+
+    # Имитируем гонку на самом перемещении: целевой каталог появился после
+    # проверки, и `os.rename` сигналит о занятом имени.
+    def fail_rename(*args, **kwargs):
+        raise FileExistsError(str(race_dir))
+
+    monkeypatch.setattr("app.landing.services.storage.os.rename", fail_rename)
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        rename_landing("python-course", "python-pro")
+
+    assert (race_dir / "meta.json").read_text(encoding="utf-8") == "чужое"
+    assert (landing_root / "python-course").is_dir()
+
+
+@pytest.mark.parametrize("new_slug", ["main", "assets", "lp", "Python", "ab"])
+def test_rename_landing_rejects_invalid_new_slug(landing_root, new_slug):
+    """Новый слаг проверяется теми же правилами, что при создании."""
+    create_landing("python-course", "Курс Python", "course")
+
+    with pytest.raises(ValueError):
+        rename_landing("python-course", new_slug)
+
+    assert (landing_root / "python-course").is_dir()
 
 
 # --------------------------------------------------------------------------
