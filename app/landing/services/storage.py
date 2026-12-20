@@ -655,10 +655,14 @@ def rename_landing(old_slug: str, new_slug: str) -> LandingMeta:
     переписывается уже в новом каталоге: `write_meta` берёт слаг из имени
     каталога и сохраняет название, шаблон и время создания.
 
-    Занятость проверяется до перемещения, но между проверкой и `rename`
-    каталог может появиться: ошибку перемещения возвращаем той же ошибкой
-    занятого слага, не перезаписывая чужой каталог. Совпадение с текущим
-    слагом — отдельная ошибка «Слаг не изменился».
+    Занятость проверяется атомарно: целевой каталог создаётся через
+    `mkdir(exist_ok=False)`. Это резервирует имя для нас и закрывает гонку,
+    в которой параллельное создание успело сделать `mkdir`, но ещё не
+    записало мету: `os.rename` на POSIX молча заменил бы пустой каталог, а
+    `mkdir` падает с `FileExistsError`. Резерв пустой, поэтому последующий
+    `rename` заменяет именно наш каталог, а не чужой. Если сам перенос
+    сорвался, пустой резерв убирается. Совпадение с текущим слагом —
+    отдельная ошибка «Слаг не изменился».
     """
     if old_slug == MAIN_SLUG or validate_slug(old_slug):
         raise ValueError(ERROR_LANDING_NOT_FOUND)
@@ -676,13 +680,22 @@ def rename_landing(old_slug: str, new_slug: str) -> LandingMeta:
         raise ValueError(ERROR_SLUG_UNCHANGED)
 
     new_dir = root / new_slug
-    if new_dir.exists():
-        raise ValueError(ERROR_SLUG_TAKEN)
+    try:
+        # Атомарный захват имени: между проверкой и `rename` каталог мог
+        # появиться, а `os.rename` заменил бы пустой чужой каталог.
+        new_dir.mkdir()
+    except FileExistsError:
+        raise ValueError(ERROR_SLUG_TAKEN) from None
 
     try:
         os.rename(old_storage.landing_dir, new_dir)
     except OSError:
-        # Целевой каталог появился после проверки (гонка) — не трогаем его.
+        # Перенос не удался — убираем только что созданный пустой резерв.
+        # Непустой каталог здесь означал бы чужую запись, его не трогаем.
+        try:
+            new_dir.rmdir()
+        except OSError:
+            pass
         raise ValueError(ERROR_SLUG_TAKEN) from None
 
     return LandingStorage(root, new_slug).write_meta(meta)

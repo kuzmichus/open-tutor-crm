@@ -103,11 +103,12 @@ def _is_course_slug(slug: str) -> bool:
 def _status_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
     """Плашка по `?status=` и `?slug=`; пустая строка — не показывать.
 
-    Для главного (без слага) сохраняются прежние тексты. Для курсового
-    тексты содержат `/lp/<slug>`, но показываются только если слаг есть
-    среди лендингов: иначе сообщение из query-строки можно было бы
-    подделать. Исключение — `deleted`: лендинга уже нет, поэтому хватает
-    валидного формата слага.
+    Для главного (пустой слаг или `main`) сохраняются прежние тексты.
+    Явно переданный невалидный или зарезервированный слаг — это не главный
+    лендинг: плашку не показываем, иначе сообщение из подделанной query-строки
+    выглядело бы успехом. Для курсового тексты содержат `/lp/<slug>`, но
+    показываются только если слаг есть среди лендингов. Исключение —
+    `deleted`: лендинга уже нет, поэтому хватает валидного формата слага.
     """
     if status == "created":
         if not _is_course_slug(slug):
@@ -119,8 +120,11 @@ def _status_message(status: str, slug: str, landings: list[LandingMeta]) -> str:
             return ""
         return f"Лендинг создан: /lp/{slug}"
 
-    if not _is_course_slug(slug):
+    if slug in ("", MAIN_SLUG):
         return _STATUS_MESSAGES.get(status, "")
+
+    if not _is_course_slug(slug):
+        return ""
 
     if status == "deleted":
         return f"Лендинг /lp/{slug} удалён."

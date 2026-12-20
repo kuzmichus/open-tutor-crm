@@ -820,6 +820,43 @@ def test_rename_landing_catches_race_without_overwriting(landing_root, monkeypat
     assert (landing_root / "python-course").is_dir()
 
 
+def test_rename_landing_does_not_replace_empty_target(landing_root):
+    """Пустой целевой каталог резервируется атомарно и не заменяется переносом.
+
+    Именно этот случай опасен для `os.rename`: параллельное создание могло
+    успеть сделать `mkdir`, но ещё не записать `meta.json`. Резерв через
+    `mkdir(exist_ok=False)` не даёт переносу заменить чужой пустой каталог.
+    """
+    create_landing("python-course", "Курс Python", "course")
+    empty_target = landing_root / "python-pro"
+    empty_target.mkdir()
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        rename_landing("python-course", "python-pro")
+
+    assert empty_target.is_dir()
+    assert list(empty_target.iterdir()) == []
+    assert (landing_root / "python-course").is_dir()
+
+
+def test_rename_landing_cleans_reserved_dir_when_move_fails(
+    landing_root, monkeypatch
+):
+    """Сбой переноса убирает пустой резерв и оставляет исходный каталог."""
+    create_landing("python-course", "Курс Python", "course")
+
+    def fail_rename(*args, **kwargs):
+        raise OSError("диск недоступен")
+
+    monkeypatch.setattr("app.landing.services.storage.os.rename", fail_rename)
+
+    with pytest.raises(ValueError, match=ERROR_SLUG_TAKEN):
+        rename_landing("python-course", "python-pro")
+
+    assert not (landing_root / "python-pro").exists()
+    assert (landing_root / "python-course").is_dir()
+
+
 @pytest.mark.parametrize("new_slug", ["main", "assets", "lp", "Python", "ab"])
 def test_rename_landing_rejects_invalid_new_slug(landing_root, new_slug):
     """Новый слаг проверяется теми же правилами, что при создании."""

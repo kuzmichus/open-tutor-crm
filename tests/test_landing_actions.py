@@ -813,6 +813,23 @@ def test_banners_are_not_shown_for_unknown_or_invalid_slug(
     assert "удалён" not in page
 
 
+def test_invalid_slug_does_not_show_main_banner(client, owner, landing_root):
+    """Невалидный или зарезервированный слаг — не главный: плашки нет."""
+    _course("python-course")
+    main_texts = (
+        "Страница опубликована — она открывается на главной.",
+        "Страница снята с публикации.",
+        "Черновик создан заново из профиля.",
+        "Черновика пока нет — сначала создайте его из профиля.",
+    )
+
+    for status in ("published", "unpublished", "reset", "no-draft"):
+        for slug in ("../secret", "assets", "lp", "Python"):
+            page = _page_html(client, status=status, slug=slug)
+            for text in main_texts:
+                assert text not in page, (status, slug, text)
+
+
 def test_main_banners_keep_previous_texts(client, owner, landing_root):
     """У главного прежние тексты без слага."""
     published = _page_html(client, status="published")
