@@ -7,7 +7,9 @@
   Один общий список: первой строкой главный лендинг с бейджем «главная»
   и прежними действиями (предпросмотр, публикация, снятие с публикации,
   редактор, вернуть шаблон / создать черновик), ниже — курсовые лендинги
-  от новых к старым. Кнопка «Создать лендинг» одна и стоит в шапке.
+  от новых к старым с тем же набором действий, слаг которых передаётся
+  `?slug=`, плюс «Сменить слаг» и «Удалить». Кнопка «Создать лендинг» одна
+  и стоит в шапке.
 #}
 {% block body %}
     {% include "sidebar.html" %}
@@ -150,6 +152,7 @@
                 </article>
 
                 {% for item in courses %}
+                {% set course_slug = item.meta.slug %}
                 <article class="landing-row">
                     <div class="landing-row__main">
                         <div class="landing-row__head">
@@ -171,6 +174,95 @@
                             {% endif %}
                             <span class="landing-row__date">{{ item.meta.created_at | landing_date }}</span>
                         </p>
+                    </div>
+
+                    <div class="landing-row__actions">
+                        {% if item.has_draft %}
+                        <a class="btn btn--outline"
+                           href="/tutor/landing/preview?slug={{ course_slug }}"
+                           target="_blank" rel="noopener">
+                            <i data-lucide="external-link"></i>
+                            Предпросмотр
+                        </a>
+                        {% endif %}
+
+                        {% if item.has_draft %}
+                        <form method="post"
+                              action="/tutor/landing/publish?slug={{ course_slug }}">
+                            <button class="btn btn--primary" type="submit">
+                                <i data-lucide="upload"></i>
+                                Опубликовать
+                            </button>
+                        </form>
+                        {% endif %}
+
+                        {% if item.published %}
+                        <form method="post"
+                              action="/tutor/landing/unpublish?slug={{ course_slug }}">
+                            <button class="btn btn--outline" type="submit">
+                                <i data-lucide="x"></i>
+                                Снять с публикации
+                            </button>
+                        </form>
+                        {% endif %}
+
+                        <a class="btn btn--outline"
+                           href="/tutor/landing/editor?slug={{ course_slug }}">
+                            <i data-lucide="pencil"></i>
+                            Редактировать
+                        </a>
+
+                        {% if item.has_draft %}
+                        <div class="flex items-center gap-2" x-data="{ confirming: false }">
+                            <button class="btn btn--destructive" type="button"
+                                    x-show="!confirming" @click="confirming = true">
+                                <i data-lucide="refresh-cw"></i>
+                                Вернуть шаблон
+                            </button>
+                            <form method="post"
+                                  action="/tutor/landing/reset?slug={{ course_slug }}"
+                                  x-show="confirming" x-cloak>
+                                <button class="btn btn--destructive" type="submit">
+                                    <i data-lucide="refresh-cw"></i>
+                                    Точно вернуть шаблон?
+                                </button>
+                            </form>
+                        </div>
+                        {% else %}
+                        <form method="post"
+                              action="/tutor/landing/reset?slug={{ course_slug }}">
+                            <button class="btn btn--primary" type="submit">
+                                <i data-lucide="plus"></i>
+                                Создать черновик
+                            </button>
+                        </form>
+                        {% endif %}
+
+                        <button class="btn btn--outline" type="button"
+                                hx-get="/tutor/landing/rename?slug={{ course_slug }}"
+                                hx-target="#modal"
+                                hx-swap="innerHTML">
+                            <i data-lucide="edit"></i>
+                            Сменить слаг
+                        </button>
+
+                        {# Удаление необратимо: то же двухшаговое подтверждение,
+                           что у «Вернуть шаблон», без системного диалога. #}
+                        <div class="flex items-center gap-2" x-data="{ confirming: false }">
+                            <button class="btn btn--destructive" type="button"
+                                    x-show="!confirming" @click="confirming = true">
+                                <i data-lucide="trash-2"></i>
+                                Удалить
+                            </button>
+                            <form method="post"
+                                  action="/tutor/landing/delete?slug={{ course_slug }}"
+                                  x-show="confirming" x-cloak>
+                                <button class="btn btn--destructive" type="submit">
+                                    <i data-lucide="trash-2"></i>
+                                    Точно удалить?
+                                </button>
+                            </form>
+                        </div>
                     </div>
                 </article>
                 {% else %}

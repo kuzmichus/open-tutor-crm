@@ -79,6 +79,12 @@ MIGRATION_MARKER_NAME = ".legacy-migrated"
 # Ошибка занятого слага: каталог с таким именем уже есть в корне.
 ERROR_SLUG_TAKEN = "Этот слаг уже занят — выберите другой."
 
+# Смена слага на тот же самый: действие бессмысленно, диск не меняется.
+ERROR_SLUG_UNCHANGED = "Слаг не изменился"
+
+# Действие адресовано лендингу, которого нет (или каталогу без читаемой меты).
+ERROR_LANDING_NOT_FOUND = "Лендинг не найден."
+
 # Расширения картинок, которые принимает редактор. Список совпадает с
 # маршрутом отдачи ассетов (`app/landing/views/assets.py`): сохранить файл,
 # который потом нельзя открыть по ссылке, бессмысленно.
@@ -621,6 +627,78 @@ def create_landing(
         shutil.rmtree(landing_dir, ignore_errors=True)
         raise
     return saved
+
+
+def delete_landing(slug: str) -> None:
+    """Удаляет каталог курсового лендинга целиком.
+
+    Главный лендинг удалить нельзя (`main` — это `/`), а каталог без
+    читаемой меты не считается лендингом: его мог положить человек, и
+    `rmtree` по нему уничтожил бы чужие данные. Общий `assets/` лежит вне
+    каталога лендинга и не трогается. После удаления слаг свободен, потому
+    что `is_slug_taken` смотрит именно на существование каталога.
+    """
+    if slug == MAIN_SLUG or validate_slug(slug):
+        raise ValueError(ERROR_LANDING_NOT_FOUND)
+    storage = LandingStorage(_storage_root(), slug)
+    if storage.read_meta() is None:
+        raise ValueError(ERROR_LANDING_NOT_FOUND)
+    shutil.rmtree(storage.landing_dir)
+
+
+def rename_landing(old_slug: str, new_slug: str) -> LandingMeta:
+    """Переносит каталог курсового лендинга на новый слаг.
+
+    Каталог переезжает целиком (`os.rename` внутри одного корня), поэтому
+    `draft.html`, `index.html` и `index.prev.html` сохраняются, а
+    опубликованная страница сразу доступна по `/lp/<новый>`. `meta.json`
+    переписывается уже в новом каталоге: `write_meta` берёт слаг из имени
+    каталога и сохраняет название, шаблон и время создания.
+
+    Занятость проверяется атомарно: целевой каталог создаётся через
+    `mkdir(exist_ok=False)`. Это резервирует имя для нас и закрывает гонку,
+    в которой параллельное создание успело сделать `mkdir`, но ещё не
+    записало мету: `os.rename` на POSIX молча заменил бы пустой каталог, а
+    `mkdir` падает с `FileExistsError`. Резерв пустой, поэтому последующий
+    `rename` заменяет именно наш каталог, а не чужой. Если сам перенос
+    сорвался, пустой резерв убирается. Совпадение с текущим слагом —
+    отдельная ошибка «Слаг не изменился».
+    """
+    if old_slug == MAIN_SLUG or validate_slug(old_slug):
+        raise ValueError(ERROR_LANDING_NOT_FOUND)
+
+    root = _storage_root()
+    old_storage = LandingStorage(root, old_slug)
+    meta = old_storage.read_meta()
+    if meta is None:
+        raise ValueError(ERROR_LANDING_NOT_FOUND)
+
+    errors = validate_slug(new_slug)
+    if errors:
+        raise ValueError(errors[0])
+    if new_slug == old_slug:
+        raise ValueError(ERROR_SLUG_UNCHANGED)
+
+    new_dir = root / new_slug
+    try:
+        # Атомарный захват имени: между проверкой и `rename` каталог мог
+        # появиться, а `os.rename` заменил бы пустой чужой каталог.
+        new_dir.mkdir()
+    except FileExistsError:
+        raise ValueError(ERROR_SLUG_TAKEN) from None
+
+    try:
+        os.rename(old_storage.landing_dir, new_dir)
+    except OSError:
+        # Перенос не удался — убираем только что созданный пустой резерв.
+        # Непустой каталог здесь означал бы чужую запись, его не трогаем.
+        try:
+            new_dir.rmdir()
+        except OSError:
+            pass
+        raise ValueError(ERROR_SLUG_TAKEN) from None
+
+    return LandingStorage(root, new_slug).write_meta(meta)
 
 
 def get_storage(slug: str = MAIN_SLUG) -> LandingStorage:

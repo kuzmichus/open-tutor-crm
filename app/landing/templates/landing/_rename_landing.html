@@ -1,0 +1,67 @@
+{# Модалка «Сменить слаг» (`GET /tutor/landing/rename?slug=<текущий>`).
+
+   Контекст: slug (текущий), title (название лендинга), new_slug, errors,
+   action. Редактируется только слаг: название показано текстом и полем не
+   меняется. Префикс адреса «…/» перед полем неизменяемый, как в форме
+   создания. Ошибки возвращают этот же фрагмент в `#modal` с введённым
+   значением. #}
+<div class="modal-root"
+     x-data="{ open: true }"
+     x-show="open"
+     x-cloak
+     @keydown.escape.window="open = false">
+    <div class="modal-overlay" @click="open = false"></div>
+
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="landing-rename-title">
+        <div class="modal-header">
+            <div>
+                <h2 id="landing-rename-title">Сменить слаг</h2>
+                <p class="modal-subtitle">{{ title }}</p>
+            </div>
+            <button class="btn btn--ghost btn--icon" type="button"
+                    @click="open = false" aria-label="Закрыть">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+
+        <form class="modal-form"
+              method="post"
+              action="{{ action }}"
+              hx-post="{{ action }}"
+              hx-target="#modal"
+              hx-swap="innerHTML">
+            <div class="modal-body">
+                {% if errors %}
+                <div class="error" role="alert">
+                    <ul>
+                        {% for message in errors %}
+                        <li>{{ message }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                <div class="field">
+                    <label class="label" for="landing-new-slug">Новый слаг *</label>
+                    <div class="landing-slug">
+                        <span class="landing-slug__prefix" aria-hidden="true">…/</span>
+                        <input class="input landing-slug__input" id="landing-new-slug"
+                               type="text" name="new_slug" value="{{ new_slug }}"
+                               required minlength="3" maxlength="50"
+                               pattern="[a-z0-9][a-z0-9-]{1,48}[a-z0-9]"
+                               autocomplete="off" spellcheck="false">
+                    </div>
+                    <p class="landing-form__hint">
+                        Адрес страницы: /lp/&lt;слаг&gt;. Строчная латиница,
+                        цифры и дефис, от 3 до 50 символов.
+                    </p>
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn btn--ghost" type="button" @click="open = false">Отмена</button>
+                <button class="btn btn--primary" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </div>
+</div>
