@@ -117,6 +117,152 @@
         #gjs {
             height: calc(100vh - var(--editor-bar-height));
         }
+
+        /*
+          Модалка правки кода — часть автономной страницы редактора, поэтому
+          её стили живут здесь, а не в общем styles.css. Классы — плоские BEM:
+          нативный CSS не умеет конкатенацию селекторов через амперсанд. `[hidden]` объявлен
+          после display: flex и с большей специфичностью, иначе модалка
+          показывалась бы до первого открытия.
+        */
+        .code-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            box-sizing: border-box;
+            background: rgb(29 29 27 / 55%);
+            overscroll-behavior: contain;
+        }
+
+        .code-modal[hidden] {
+            display: none;
+        }
+
+        .code-modal-open {
+            overflow: hidden;
+        }
+
+        .code-modal__dialog {
+            display: flex;
+            flex-direction: column;
+            width: min(960px, 100%);
+            height: min(720px, 100%);
+            overflow: hidden;
+            background: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 24px 64px rgb(29 29 27 / 30%);
+        }
+
+        .code-modal__header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 16px 20px 0;
+        }
+
+        .code-modal__title {
+            flex: 1;
+            margin: 0;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        .code-modal__close {
+            min-height: 34px;
+            padding: 0 16px;
+            border: 1px solid #e5e5e0;
+            border-radius: 999px;
+            background: #ffffff;
+            color: #1d1d1b;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        .code-modal__close:hover {
+            background: #f7f7f5;
+        }
+
+        .code-modal__tabs {
+            display: flex;
+            gap: 4px;
+            padding: 12px 20px 0;
+            border-bottom: 1px solid #e5e5e0;
+        }
+
+        .code-modal__tab {
+            padding: 8px 16px;
+            border: 0;
+            border-bottom: 2px solid transparent;
+            background: transparent;
+            color: #6b6b66;
+            font-size: 14px;
+            cursor: pointer;
+        }
+
+        .code-modal__tab--active {
+            border-bottom-color: #f66838;
+            color: #1d1d1b;
+            font-weight: 600;
+        }
+
+        .code-modal__body {
+            display: flex;
+            flex: 1;
+            min-height: 0;
+        }
+
+        .code-modal__panel {
+            display: flex;
+            flex: 1;
+            min-height: 0;
+        }
+
+        .code-modal__panel[hidden] {
+            display: none;
+        }
+
+        .code-modal__editor {
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .code-modal__editor-body {
+            height: 100%;
+        }
+
+        .code-modal__editor .CodeMirror {
+            height: 100%;
+            font-size: 13px;
+        }
+
+        .code-modal__footer {
+            display: flex;
+            justify-content: flex-end;
+            gap: 12px;
+            padding: 12px 20px 16px;
+            border-top: 1px solid #e5e5e0;
+        }
+
+        .code-modal__apply {
+            min-height: 38px;
+            padding: 0 20px;
+            border: 0;
+            border-radius: 999px;
+            background: #f66838;
+            color: #ffffff;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .code-modal__apply:hover {
+            background: #d94f22;
+        }
     </style>
 </head>
 {# Заголовок панели: у курсового — его название из меты, у главного —
@@ -138,6 +284,43 @@
     </header>
 
     <div id="gjs"></div>
+
+{# Собственная модалка правки кода: штатная модалка GrapesJS read-only.
+       Разметка отдаётся сервером, показ и скрытие выполняет скрипт ниже. #}
+    <div id="code-modal" class="code-modal" role="dialog" aria-modal="true"
+         aria-labelledby="code-modal-title" hidden>
+        <div class="code-modal__dialog">
+            <header class="code-modal__header">
+                <h2 class="code-modal__title" id="code-modal-title">Код</h2>
+                <button type="button" class="code-modal__close" id="code-close">
+                    Закрыть
+                </button>
+            </header>
+            <div class="code-modal__tabs" role="tablist" aria-label="Код">
+                <button type="button" class="code-modal__tab code-modal__tab--active"
+                        id="code-tab-html" role="tab" aria-selected="true"
+                        aria-controls="code-panel-html">HTML</button>
+                <button type="button" class="code-modal__tab"
+                        id="code-tab-css" role="tab" aria-selected="false"
+                        aria-controls="code-panel-css" tabindex="-1">CSS</button>
+            </div>
+            <div class="code-modal__body">
+                <div class="code-modal__panel" id="code-panel-html"
+                     role="tabpanel" aria-labelledby="code-tab-html">
+                    <div class="code-modal__editor" id="code-editor-html"></div>
+                </div>
+                <div class="code-modal__panel" id="code-panel-css"
+                     role="tabpanel" aria-labelledby="code-tab-css" hidden>
+                    <div class="code-modal__editor" id="code-editor-css"></div>
+                </div>
+            </div>
+            <footer class="code-modal__footer">
+                <button type="button" class="code-modal__apply" id="code-apply">
+                    Применить
+                </button>
+            </footer>
+        </div>
+    </div>
 
 {# Данные черновика передаются JSON-ом: tojson экранирует <, >, & и ',
        поэтому </script> из HTML черновика не вырвется из тега. #}
@@ -633,6 +816,168 @@
                     .getCss({ avoidProtected: true })
                     .replace(/#wrapper\b/g, 'body');
             }
+
+            var codeModal = document.getElementById('code-modal');
+            var codeApply = document.getElementById('code-apply');
+            var codeClose = document.getElementById('code-close');
+            var codeTabHtml = document.getElementById('code-tab-html');
+            var codeTabCss = document.getElementById('code-tab-css');
+            var codePanelHtml = document.getElementById('code-panel-html');
+            var codePanelCss = document.getElementById('code-panel-css');
+            var codeEditorHtml = document.getElementById('code-editor-html');
+            var codeEditorCss = document.getElementById('code-editor-css');
+            var htmlViewer = null;
+            var cssViewer = null;
+
+            // Тот же фрагмент, что сохраняет сервер: снимаем внешнюю обёртку
+            // <body>…</body>, которую возвращает editor.getHtml().
+            function editorBodyHtml() {
+                var html = editor.getHtml();
+                var match = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(html);
+                return match ? match[1] : html;
+            }
+
+            // CodeMirror уже встроен в локальный grapes.min.js: отдельного
+            // вендоринга нет. Редакторы создаются один раз и переиспользуются,
+            // а размеры пересчитываются после показа модалки.
+            function buildCodeViewer(target, codeName) {
+                var viewer = editor.CodeManager.createViewer({
+                    codeName: codeName,
+                    theme: 'hopscotch',
+                    readOnly: false,
+                    lineNumbers: true,
+                    // Форматирование меняло бы пробелы и содержимое вкладки
+                    // переставало бы совпадать с сохраняемым кодом.
+                    autoFormat: false
+                });
+                var element = viewer.getElement();
+                element.className = 'code-modal__editor-body';
+                target.appendChild(element);
+                return viewer;
+            }
+
+            function ensureCodeEditors() {
+                if (htmlViewer && cssViewer) {
+                    return;
+                }
+                htmlViewer = buildCodeViewer(codeEditorHtml, 'htmlmixed');
+                cssViewer = buildCodeViewer(codeEditorCss, 'css');
+            }
+
+            function selectCodeTab(name) {
+                var htmlActive = name === 'html';
+                codeTabHtml.setAttribute(
+                    'aria-selected', htmlActive ? 'true' : 'false'
+                );
+                codeTabCss.setAttribute(
+                    'aria-selected', htmlActive ? 'false' : 'true'
+                );
+                codeTabHtml.classList.toggle(
+                    'code-modal__tab--active', htmlActive
+                );
+                codeTabCss.classList.toggle(
+                    'code-modal__tab--active', !htmlActive
+                );
+                codeTabHtml.tabIndex = htmlActive ? 0 : -1;
+                codeTabCss.tabIndex = htmlActive ? -1 : 0;
+                codePanelHtml.hidden = !htmlActive;
+                codePanelCss.hidden = htmlActive;
+            }
+
+            function openCodeModal() {
+                ensureCodeEditors();
+                htmlViewer.setContent(editorBodyHtml(), { noRefresh: true });
+                cssViewer.setContent(editorCss(), { noRefresh: true });
+                selectCodeTab('html');
+                codeModal.hidden = false;
+                document.body.classList.add('code-modal-open');
+                htmlViewer.refresh();
+                cssViewer.refresh();
+            }
+
+            function closeCodeModal() {
+                if (codeModal.hidden) {
+                    return;
+                }
+                codeModal.hidden = true;
+                document.body.classList.remove('code-modal-open');
+            }
+
+            // Закрытие сбрасывает активность команды: иначе следующий клик
+            // по штатной кнопке «Показать код» вызвал бы stop вместо run.
+            function requestCloseCodeModal() {
+                if (editor.Commands.isActive('export-template')) {
+                    editor.stopCommand('export-template');
+                } else {
+                    closeCodeModal();
+                }
+            }
+
+            function applyCode() {
+                var html = htmlViewer ? htmlViewer.getContent() : '';
+                var css = cssViewer ? cssViewer.getContent() : '';
+                var confirmed = window.confirm(
+                    'Вёрстка и стили на канвасе будут заменены. ' +
+                    'На диск изменения попадут только после нажатия «Сохранить».'
+                );
+                if (!confirmed) {
+                    return;
+                }
+                // Снимок для отката: канвас возвращается к состоянию до
+                // применения, если setComponents/setStyle выбросили ошибку.
+                var previousHtml = editorBodyHtml();
+                var previousCss = editorCss();
+                try {
+                    editor.setComponents(html);
+                    editor.setStyle(css);
+                } catch (error) {
+                    try {
+                        editor.setComponents(previousHtml);
+                        editor.setStyle(previousCss);
+                    } catch (rollbackError) {
+                        // Откат тоже не удался — показываем ошибку применения,
+                        // не подменяя её второй ошибкой.
+                    }
+                    setStatus('Не удалось применить код', true);
+                    return;
+                }
+                requestCloseCodeModal();
+                setStatus('Код применён — не забудьте сохранить', false);
+            }
+
+            codeTabHtml.addEventListener('click', function () {
+                selectCodeTab('html');
+                if (htmlViewer) {
+                    htmlViewer.refresh();
+                }
+            });
+            codeTabCss.addEventListener('click', function () {
+                selectCodeTab('css');
+                if (cssViewer) {
+                    cssViewer.refresh();
+                }
+            });
+            codeApply.addEventListener('click', applyCode);
+            codeClose.addEventListener('click', requestCloseCodeModal);
+
+            document.addEventListener('keydown', function (event) {
+                if (event.key !== 'Escape' || codeModal.hidden) {
+                    return;
+                }
+                requestCloseCodeModal();
+            });
+
+            // Штатная кнопка «Показать код» (`export-template`) остаётся на
+            // месте, но её команда открывает нашу редактируемую модалку.
+            // Штатная read-only модалка GrapesJS больше не вызывается.
+            editor.Commands.add('export-template', {
+                run: function () {
+                    openCodeModal();
+                },
+                stop: function () {
+                    closeCodeModal();
+                }
+            });
 
             saveButton.addEventListener('click', function () {
                 saveButton.disabled = true;

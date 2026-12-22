@@ -32,7 +32,7 @@ from app.landing.services.draft_render import (
     render_draft_document,
     strip_scripts,
 )
-from app.landing.services.storage import LandingStorage
+from app.landing.services.storage import LandingStorage, create_landing
 
 PASSWORD = "Секретный-Пароль-1"
 EMAIL = "landing-editor@example.com"
@@ -166,6 +166,82 @@ def test_editor_page_is_standalone(client, owner):
     # Скрипт подмены входов не подключается в канвасе: репетитор видит
     # исходные кнопки «Вход…».
     assert "/static/landing-auth.js" not in page
+
+
+def _assert_code_modal_markup(page):
+    """Разметка собственной модалки правки кода и её ARIA-связи."""
+    assert 'id="code-modal"' in page
+    assert 'role="dialog"' in page
+    assert 'aria-modal="true"' in page
+    assert ">Код</h2>" in page
+
+    # Вкладки связаны с панелями через aria-controls/aria-labelledby,
+    # по умолчанию активна HTML, панель CSS скрыта.
+    html_tab = re.search(
+        r'<button[^>]*id="code-tab-html"[^>]*>', page, re.DOTALL
+    )
+    css_tab = re.search(
+        r'<button[^>]*id="code-tab-css"[^>]*>', page, re.DOTALL
+    )
+    assert html_tab is not None and css_tab is not None
+    assert 'role="tab"' in html_tab.group(0)
+    assert 'role="tab"' in css_tab.group(0)
+    assert 'aria-selected="true"' in html_tab.group(0)
+    assert 'aria-selected="false"' in css_tab.group(0)
+    assert 'aria-controls="code-panel-html"' in html_tab.group(0)
+    assert 'aria-controls="code-panel-css"' in css_tab.group(0)
+    assert ">HTML</button>" in page
+    assert ">CSS</button>" in page
+
+    html_panel = re.search(
+        r'<div[^>]*id="code-panel-html"[^>]*>', page, re.DOTALL
+    )
+    css_panel = re.search(
+        r'<div[^>]*id="code-panel-css"[^>]*>', page, re.DOTALL
+    )
+    assert html_panel is not None and css_panel is not None
+    assert 'role="tabpanel"' in html_panel.group(0)
+    assert 'role="tabpanel"' in css_panel.group(0)
+    assert 'aria-labelledby="code-tab-html"' in html_panel.group(0)
+    assert 'aria-labelledby="code-tab-css"' in css_panel.group(0)
+    assert "hidden" not in html_panel.group(0)
+    assert re.search(r"\bhidden\b", css_panel.group(0))
+
+    assert 'id="code-apply"' in page
+    assert "Применить" in page
+    assert 'id="code-close"' in page
+    assert "Закрыть" in page
+
+    # Стили модалки — в <style> автономной страницы, плоские BEM-селекторы.
+    assert ".code-modal {" in page
+    assert "&__" not in page
+    assert "&--" not in page
+
+
+def test_editor_page_has_code_edit_modal(client, owner):
+    """Главный редактор отдаёт модалку правки HTML и CSS."""
+    page = client.get("/tutor/landing/editor").text
+
+    _assert_code_modal_markup(page)
+    # Штатная кнопка панели перехватывается: в скрипте есть своя команда.
+    assert "editor.Commands.add('export-template'" in page
+    assert "editor.setComponents(html)" in page
+    assert "editor.setStyle(css)" in page
+    assert "Не удалось применить код" in page
+    assert "Код применён — не забудьте сохранить" in page
+
+
+def test_course_editor_page_has_code_edit_modal(client, owner, landing_root):
+    """Курсовой редактор отдаёт ту же модалку правки кода."""
+    create_landing("python-course", "Курс Python", "course")
+
+    response = client.get(
+        "/tutor/landing/editor", params={"slug": "python-course"}
+    )
+
+    assert response.status_code == 200
+    _assert_code_modal_markup(response.text)
+    assert "/tutor/landing/draft?slug=python-course" in response.text
 
 
 def test_editor_canvas_fills_viewport_below_bar(client, owner):
