@@ -895,7 +895,21 @@
                 cssViewer.refresh();
             }
 
+            // Кнопка панели не слушает события команд, поэтому после
+            // внешнего закрытия (Escape, «Применить») её активное состояние
+            // снимаем сами: иначе следующий клик считался бы повторным
+            // нажатием на активную кнопку и модалка не открывалась бы.
+            function resetExportButton() {
+                var button = editor.Panels.getButton(
+                    'options', 'export-template'
+                );
+                if (button && button.get('active')) {
+                    button.set('active', false, { fromListen: true });
+                }
+            }
+
             function closeCodeModal() {
+                resetExportButton();
                 if (codeModal.hidden) {
                     return;
                 }
