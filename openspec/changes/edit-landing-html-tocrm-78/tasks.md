@@ -27,8 +27,8 @@
 
 ## 5. Итоговая проверка
 
-- [ ] 5.1 Прогнать полный набор тестов `uv run pytest -n auto` и линт `uvx ruff@0.15.20 check --select E9,F63,F7,F82 app/ tests/ main.py cron.py`; убедиться, что тесты «без `SINGLE_MODE` → 404» и «без сессии → вход» для редактора и сохранения зелёные.
-- [ ] 5.2 Проверить `git status`: изменения только в `app/landing/templates/landing/editor.html`, тестах, `README.md`, `CHANGELOG.md` и OpenSpec; серверные маршруты, `draft_render.py`, вендорные файлы и миграции не затронуты.
+- [x] 5.1 Прогнать полный набор тестов `uv run pytest -n auto` и линт `uvx ruff@0.15.20 check --select E9,F63,F7,F82 app/ tests/ main.py cron.py`; убедиться, что тесты «без `SINGLE_MODE` → 404» и «без сессии → вход» для редактора и сохранения зелёные.
+- [x] 5.2 Проверить `git status`: изменения только в `app/landing/templates/landing/editor.html`, тестах, `README.md`, `CHANGELOG.md` и OpenSpec; серверные маршруты, `draft_render.py`, вендорные файлы и миграции не затронуты.
 
 ## Workflow follow-up
 
