@@ -937,17 +937,18 @@
                 if (!confirmed) {
                     return;
                 }
-                // Снимок для отката: канвас возвращается к состоянию до
-                // применения, если setComponents/setStyle выбросили ошибку.
-                var previousHtml = editorBodyHtml();
-                var previousCss = editorCss();
+                // Снимок для отката берём целиком по данным проекта, а не
+                // экспортом для сохранения: getHtml()/editorCss() теряют
+                // CSS-правила неиспользуемых селекторов (оформление ещё не
+                // вставленных блоков) и служебные свойства моделей. После
+                // такого отката канвас выглядел бы целым, но терял правила.
+                var previousProject = editor.getProjectData();
                 try {
                     editor.setComponents(html);
                     editor.setStyle(css);
                 } catch (error) {
                     try {
-                        editor.setComponents(previousHtml);
-                        editor.setStyle(previousCss);
+                        editor.loadProjectData(previousProject);
                     } catch (rollbackError) {
                         // Откат тоже не удался — показываем ошибку применения,
                         // не подменяя её второй ошибкой.

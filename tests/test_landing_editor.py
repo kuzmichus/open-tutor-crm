@@ -1013,6 +1013,37 @@ function assert(condition, message) {
     assert(await modalOpen(), 'Клик по подложке закрыл модалку');
 
     // 8. Ошибка применения: статус, открытая модалка, откат канваса.
+    // Перед ошибкой заводим то, чего нет в экспорте для сохранения:
+    // CSS-правило ещё не вставленного селектора и служебное свойство
+    // модели компонента. Откат через getHtml()/editorCss() их потерял бы.
+    const seeded = await page.evaluate(() => {
+      const editor = window.grapesjs.editors[0];
+      editor.addStyle('.unused-rule { color: rgb(9, 9, 9); }');
+      editor.addComponents({
+        tagName: 'div',
+        attributes: { id: 'keep-component' },
+        name: 'Хранимое имя'
+      });
+      return {
+        css: editor.getCss({ avoidProtected: true, keepUnusedStyles: true }),
+        project: JSON.stringify(editor.getProjectData())
+      };
+    });
+    assert(
+      seeded.css.includes('.unused-rule'),
+      'Правило неиспользуемого селектора не создано'
+    );
+    assert(
+      seeded.project.includes('Хранимое имя'),
+      'Свойство модели компонента не попало в данные проекта'
+    );
+    const exportedBeforeError = await page.evaluate(() =>
+      window.grapesjs.editors[0].getCss({ avoidProtected: true })
+    );
+    assert(
+      !exportedBeforeError.includes('.unused-rule'),
+      'Неиспользуемое правило попало в экспорт — проверка отката бессмысленна'
+    );
     await setCode(
       '#code-editor-html',
       '<section id="error-test">Ошибка</section>'
@@ -1037,6 +1068,23 @@ function assert(condition, message) {
     assert(
       await canvasHas('code-test'),
       'После отката потерян прежний канвас'
+    );
+    // Откат обязан вернуть не только видимую вёрстку, но и то, чего нет
+    // в экспорте: правило неиспользуемого селектора и свойство модели.
+    const preserved = await page.evaluate(() => {
+      const editor = window.grapesjs.editors[0];
+      return {
+        css: editor.getCss({ avoidProtected: true, keepUnusedStyles: true }),
+        project: JSON.stringify(editor.getProjectData())
+      };
+    });
+    assert(
+      preserved.css.includes('.unused-rule'),
+      'Откат потерял CSS-правило неиспользуемого селектора'
+    );
+    assert(
+      preserved.project.includes('Хранимое имя'),
+      'Откат потерял служебное свойство модели компонента'
     );
     await closeCode();
 
