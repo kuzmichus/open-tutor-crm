@@ -567,7 +567,10 @@ const editor = {
   getHtml: () => '',
   getCss: () => '',
   Assets,
-  Blocks
+  Blocks,
+  Commands: { add() {} },
+  Panels: { getButton: () => null },
+  CodeManager: {}
 };
 
 const clickHandlers = [];
@@ -584,7 +587,17 @@ globalThis.document = {
     if (id === 'landing-assets' || id === 'landing-blocks') {
       return { textContent: '[]' };
     }
-    return { textContent: '{}' };
+    if (id === 'landing-draft') {
+      return { textContent: '{}' };
+    }
+    // Кнопки, вкладки и панели модалки правки кода: заглушки DOM-элементов.
+    return {
+      addEventListener() {},
+      appendChild() {},
+      setAttribute() {},
+      classList: { toggle() {}, add() {}, remove() {} },
+      hidden: true
+    };
   },
   addEventListener(type, fn, capture) {
     if (type === 'click' && capture) {
