@@ -1,5 +1,6 @@
 """Запись изменений заявки: создание, статус, комментарий и связь с учеником."""
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.lead.models.lead import LEAD_STATUSES, Lead
@@ -43,8 +44,18 @@ def save_comment(db: Session, lead: Lead, comment: str) -> None:
     db.commit()
 
 
-def attach_student(db: Session, lead: Lead, student_id: str) -> None:
-    """Связывает заявку с созданным учеником и помечает её обработанной."""
-    lead.student_id = student_id
-    lead.status = "processed"
-    db.commit()
+def attach_student(db: Session, lead_id: str, student_id: str) -> bool:
+    """Атомарно связывает ученика с ещё свободной заявкой.
+
+    Условный `UPDATE ... WHERE student_id IS NULL`: при параллельном
+    сохранении одной заявки выигрывает ровно один запрос, проигравший
+    получает `False` и должен откатить созданного ученика. Коммит делает
+    вызывающий код — ученик, контакты и связь сохраняются одной транзакцией.
+    """
+    result = db.execute(
+        update(Lead)
+        .where(Lead.id == lead_id, Lead.student_id.is_(None))
+        .values(student_id=student_id, status="processed")
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1

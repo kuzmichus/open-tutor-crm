@@ -37,9 +37,10 @@ async def create_student_view(
 
     `tutor_id`, переданный в форме, игнорируется: владелец всегда вошедший
     репетитор. Успех — карточка ученика для вставки в сетку, ошибка — та же
-    форма с сообщением. При `lead_id` сначала проверяется владение заявкой
-    и отсутствие связи, а после создания заявка помечается обработанной
-    и получает `student_id`; открывается карточка ученика.
+    форма с сообщением. При `lead_id` сначала проверяется владение заявкой;
+    предварительная проверка связи — быстрый путь, а окончательно дубль
+    отсекает атомарный `attach_student` в той же транзакции, что и создание
+    ученика, поэтому параллельные сохранения не создают двух учеников.
     """
     form = await request.form()
     data, errors = parse_student_form(form)
@@ -64,7 +65,11 @@ async def create_student_view(
             lead_id=lead_id,
         )
 
-    student, save_errors = create_student(db, tutor_id, data, rows)
+    # При заявке коммит откладывается до атомарной привязки: ученик,
+    # контакты и связь сохраняются одной транзакцией.
+    student, save_errors = create_student(
+        db, tutor_id, data, rows, commit=lead is None
+    )
     if save_errors:
         return _form_response(
             request,
@@ -77,9 +82,18 @@ async def create_student_view(
         )
 
     if lead is not None:
-        attach_student(db, lead, student.id)
-
-    if lead is not None:
+        if not attach_student(db, lead.id, student.id):
+            db.rollback()
+            return _form_response(
+                request,
+                db,
+                tutor_id,
+                data,
+                ["Ученик по этой заявке уже создан."],
+                rows,
+                lead_id=lead_id,
+            )
+        db.commit()
         target = f"/tutor/students/{student.id}"
         if not is_htmx(request):
             return RedirectResponse(url=target, status_code=303)

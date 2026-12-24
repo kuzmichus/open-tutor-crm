@@ -166,6 +166,64 @@ def test_duplicate_student_for_linked_lead_is_rejected(
         assert lead.status == "processed"
 
 
+def test_competing_saves_create_single_student_and_keep_link(
+    client, tutor_factory, lead_form_factory, lead_factory
+):
+    """Конкурирующие сохранения заявки создают ровно одного ученика.
+
+    Две независимые сессии обе прочитали `student_id = NULL`; первая
+    атомарно связывает заявку и коммитит, вторая получает отказ условного
+    `UPDATE` и откатывает созданного ученика с контактом.
+    """
+    from app.lead.services.access import get_owned_lead
+    from app.lead.services.lead_writer import attach_student
+    from app.student.services.student_form import (
+        parse_contact_rows,
+        parse_student_form,
+    )
+    from app.student.services.student_writer import create_student
+
+    tutor_id, lead_id = _setup(
+        client,
+        tutor_factory,
+        lead_form_factory,
+        lead_factory,
+        "lead-student-race@example.com",
+    )
+    form_data = _student_data(lead_id)
+    data, errors = parse_student_form(form_data)
+    assert not errors
+    rows = parse_contact_rows(form_data)
+
+    with SessionLocal() as first, SessionLocal() as second:
+        lead_first = get_owned_lead(first, lead_id, tutor_id)
+        lead_second = get_owned_lead(second, lead_id, tutor_id)
+        assert lead_first.student_id is None
+        assert lead_second.student_id is None
+
+        student_first, errors_first = create_student(
+            first, tutor_id, data, rows, commit=False
+        )
+        assert errors_first == []
+        assert attach_student(first, lead_id, student_first.id) is True
+        first.commit()
+
+        student_second, errors_second = create_student(
+            second, tutor_id, data, rows, commit=False
+        )
+        assert errors_second == []
+        assert attach_student(second, lead_id, student_second.id) is False
+        second.rollback()
+
+    with SessionLocal() as session:
+        students = session.query(Student).filter(Student.tutor_id == tutor_id).all()
+        assert [student.id for student in students] == [student_first.id]
+        assert session.query(Contact).filter(Contact.tutor_id == tutor_id).count() == 1
+        lead = session.get(Lead, lead_id)
+        assert lead.student_id == student_first.id
+        assert lead.status == "processed"
+
+
 def test_regular_student_creation_without_lead_id_is_unchanged(
     client, tutor_factory
 ):
