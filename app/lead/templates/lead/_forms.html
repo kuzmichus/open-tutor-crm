@@ -1,0 +1,79 @@
+{# Партиал таблицы форм и действий с ними.
+
+   Контекст: `forms` — строки из `forms_list.py`, дополненные `url` и
+   `iframe` (`forms_with_links`). Формы не удаляются и не отключаются. #}
+<div class="lead-toolbar">
+    <button class="btn btn--primary" type="button"
+            hx-get="/tutor/leads/forms/new"
+            hx-target="#modal"
+            hx-swap="innerHTML">
+        <i data-lucide="plus"></i>
+        Создать форму
+    </button>
+</div>
+
+{% if forms %}
+<div class="lead-table-wrap">
+    <table class="lead-table">
+        <thead>
+            <tr class="lead-table__head">
+                <th class="lead-table__th">Название формы</th>
+                <th class="lead-table__th">Всего заявок</th>
+                <th class="lead-table__th">Необработанных заявок</th>
+                <th class="lead-table__th">Действия</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in forms %}
+            <tr class="lead-table__row">
+                <td class="lead-table__cell">{{ row.form.name }}</td>
+                <td class="lead-table__cell">{{ row.total }}</td>
+                <td class="lead-table__cell">{{ row.new }}</td>
+                <td class="lead-table__cell">
+                    <div class="lead-row-actions">
+                        <button class="btn btn--outline btn--sm" type="button"
+                                hx-get="/tutor/leads/forms/{{ row.form.id }}/edit"
+                                hx-target="#modal"
+                                hx-swap="innerHTML">
+                            <i data-lucide="pencil"></i>
+                            Редактировать
+                        </button>
+                        <button class="btn btn--outline btn--sm" type="button"
+                                x-data="leadCopy()"
+                                data-copy="{{ row.url }}"
+                                title="Скопировать ссылку на форму"
+                                @click="copy($el.dataset.copy, 'url')">
+                            <i data-lucide="link"></i>
+                            <span x-show="copied !== 'url'">Скопировать ссылку</span>
+                            <span x-show="copied === 'url'" x-cloak>Ссылка скопирована</span>
+                        </button>
+                        <button class="btn btn--outline btn--sm" type="button"
+                                x-data="leadCopy()"
+                                data-copy="{{ row.iframe }}"
+                                title="Скопировать HTML-код iframe формы"
+                                @click="copy($el.dataset.copy, 'iframe')">
+                            <i data-lucide="code"></i>
+                            <span x-show="copied !== 'iframe'">Скопировать HTML-код</span>
+                            <span x-show="copied === 'iframe'" x-cloak>Код скопирован</span>
+                        </button>
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="empty-state">
+    <i data-lucide="inbox"></i>
+    <p class="empty-state__title">Форм пока нет</p>
+    <p class="empty-state__text">Создайте форму, чтобы принимать заявки по ссылке или через iframe.</p>
+    <button class="btn btn--primary" type="button"
+            hx-get="/tutor/leads/forms/new"
+            hx-target="#modal"
+            hx-swap="innerHTML">
+        <i data-lucide="plus"></i>
+        Создать форму
+    </button>
+</div>
+{% endif %}

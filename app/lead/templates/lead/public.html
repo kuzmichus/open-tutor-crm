@@ -1,0 +1,74 @@
+{# Публичная форма заявки (спека public-lead-form).
+
+   Страница без сессии и без сайдбара: ученик приходит по ссылке или из
+   iframe на сайте преподавателя. Наследует `base.html` ради токенов,
+   шрифтов и локальных скриптов. Показывает только название формы, имя
+   преподавателя и видимые поля; комментария репетитора здесь нет.
+
+   Контекст: lead_form, lead_tutor, fields, values, errors, success, action. #}
+{% extends "base.html" %}
+{% block title %}{{ lead_form.name }} — Open Tutor CRM{% endblock %}
+
+{% block body %}
+<main class="public-page">
+    <div class="public-shell">
+        {% if success %}
+        <section class="public-success card" aria-labelledby="public-success-title">
+            <span class="public-success__check" aria-hidden="true">
+                <i data-lucide="check"></i>
+            </span>
+            <h1 class="public-success__title" id="public-success-title">
+                Заявка отправлена!
+            </h1>
+            <p class="public-success__text">
+                Спасибо! Преподаватель свяжется с вами.
+            </p>
+        </section>
+        {% else %}
+        <header class="public-head">
+            <h1 class="public-head__title">{{ lead_form.name }}</h1>
+            {% if lead_tutor %}
+            <p class="public-head__tutor">
+                Преподаватель: {{ lead_tutor.name }}
+            </p>
+            {% endif %}
+        </header>
+
+        {% if errors %}
+        <div class="error public-alert" role="alert">
+            <ul>
+                {% for message in errors %}
+                <li>{{ message }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
+        <section class="public-form card" aria-labelledby="public-form-title">
+            <h2 class="public-form__title" id="public-form-title">
+                <i data-lucide="user"></i>
+                Оставьте заявку
+            </h2>
+            <form class="public-form__form" method="post" action="{{ action }}">
+                {% for field in fields %}
+                <label class="public-form__field">
+                    <span class="label">
+                        {{ field.label }}{% if field.required %} *{% endif %}
+                    </span>
+                    <input class="input" type="{{ field.input_type }}"
+                           name="{{ field.key }}"
+                           value="{{ values.get(field.key, '') }}"
+                           maxlength="{{ field.maxlength }}"
+                           {% if field.input_type == 'tel' %}inputmode="tel"{% endif %}
+                           {% if field.required %}required{% endif %}>
+                </label>
+                {% endfor %}
+                <button class="btn btn--primary public-form__submit" type="submit">
+                    Отправить
+                </button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+</main>
+{% endblock %}

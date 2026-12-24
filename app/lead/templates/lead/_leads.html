@@ -1,0 +1,41 @@
+{# Партиал таблицы заявок выбранного статуса.
+
+   Контекст: `status` (new|processed), `leads` — строки из
+   `lead/services/leads_list.py` с готовыми значениями колонок.
+   Клик по строке открывает карточку заявки в общем `#modal`. #}
+{% if leads %}
+<div class="lead-table-wrap">
+    <table class="lead-table">
+        <thead>
+            <tr class="lead-table__head">
+                <th class="lead-table__th">Имя</th>
+                <th class="lead-table__th">Телефон</th>
+                <th class="lead-table__th">Примечание</th>
+                <th class="lead-table__th">Название формы</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in leads %}
+            <tr class="lead-table__row"
+                hx-get="/tutor/leads/{{ row.lead.id }}"
+                hx-target="#modal"
+                hx-swap="innerHTML"
+                tabindex="0">
+                <td class="lead-table__cell">{{ row.name }}</td>
+                <td class="lead-table__cell">{{ row.phone }}</td>
+                <td class="lead-table__cell">{{ row.note }}</td>
+                <td class="lead-table__cell">{{ row.form_name }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="empty-state">
+    <i data-lucide="inbox"></i>
+    <p class="empty-state__title">
+        {% if status == 'processed' %}Обработанных заявок пока нет{% else %}Новых заявок пока нет{% endif %}
+    </p>
+    <p class="empty-state__text">Заявки появятся здесь, когда ученики заполнят публичную форму.</p>
+</div>
+{% endif %}
