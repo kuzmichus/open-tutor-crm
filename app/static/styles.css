@@ -9560,6 +9560,238 @@
   }
 
   /* ==========================================================================
+     Заявки: вкладки, таблицы, карточка и диалог формы
+     ========================================================================== */
+  .lead-tabs {
+    margin-bottom: calc(var(--space) * 4);
+  }
+
+  .lead-tabs__item {
+    text-decoration: none;
+  }
+
+  .lead-tabs__item--active {
+    color: var(--foreground);
+  }
+
+  .lead-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--space));
+    margin-bottom: calc(var(--space) * 3);
+  }
+
+  .lead-filters__link {
+    display: inline-flex;
+    align-items: center;
+    padding: calc(var(--space)) calc(var(--space) * 2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+
+  .lead-filters__link:hover {
+    color: var(--foreground);
+    background: var(--muted);
+  }
+
+  .lead-filters__link--active {
+    border-color: var(--brand);
+    background: var(--brand-soft);
+    color: var(--brand);
+  }
+
+  .lead-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: calc(var(--space) * 3);
+  }
+
+  .lead-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+  }
+
+  .lead-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+  }
+
+  .lead-table__head {
+    background: var(--muted);
+  }
+
+  .lead-table__th {
+    padding: calc(var(--space) * 2) calc(var(--space) * 3);
+    text-align: left;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    white-space: nowrap;
+  }
+
+  .lead-table__row {
+    border-top: 1px solid var(--border);
+    cursor: pointer;
+  }
+
+  .lead-table__row:hover {
+    background: var(--surface);
+  }
+
+  .lead-table__cell {
+    padding: calc(var(--space) * 2) calc(var(--space) * 3);
+    vertical-align: top;
+    color: var(--foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .lead-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--space));
+  }
+
+  .lead-form-field {
+    display: grid;
+    gap: calc(var(--space));
+    padding: calc(var(--space) * 2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .lead-form-field:last-child {
+    border-bottom: 0;
+  }
+
+  .lead-form-field__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--space) * 2);
+  }
+
+  .lead-form-field__title {
+    font-weight: 600;
+    color: var(--foreground);
+  }
+
+  .lead-form-field__label {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) / 2);
+  }
+
+  .lead-form-field__visible,
+  .lead-form-field__required {
+    align-self: flex-start;
+  }
+
+  .lead-form-link {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) * 2);
+  }
+
+  .lead-form-link__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+  }
+
+  .lead-form-link__url {
+    flex: 1 1 16rem;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--brand);
+    overflow-wrap: anywhere;
+  }
+
+  .lead-form-link__code-label {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space) / 2);
+  }
+
+  .lead-form-link__code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .lead-card__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+    margin-bottom: calc(var(--space) * 3);
+  }
+
+  .lead-card__form,
+  .lead-card__date {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+  }
+
+  .lead-card__status {
+    margin-left: auto;
+  }
+
+  .lead-card__fields {
+    display: grid;
+    gap: calc(var(--space) * 2);
+    margin: 0 0 calc(var(--space) * 4);
+  }
+
+  .lead-card__field {
+    display: grid;
+    gap: calc(var(--space) / 2);
+  }
+
+  .lead-card__label {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  .lead-card__value {
+    margin: 0;
+    color: var(--foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .lead-card__comment {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--space));
+    margin-bottom: calc(var(--space) * 4);
+  }
+
+  .lead-card__comment-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(var(--space) * 2);
+  }
+
+  .lead-card__saved {
+    font-size: var(--text-sm);
+    color: var(--success);
+  }
+
+  .lead-card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--space) * 2);
+  }
+
+  /* ==========================================================================
      Тап-таргеты на мобиле (WCAG 2.5.5 — цель 44×44)
      ==========================================================================
      Палец крупнее курсора: 36px-кнопки и 32px-пилюли на телефоне — это

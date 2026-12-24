@@ -26,6 +26,9 @@ from app.group.models.group_member import GroupMember  # noqa: F401
 from app.homework.models.answer import HomeworkAnswer  # noqa: F401
 from app.homework.models.answer_link import HomeworkAnswerLink  # noqa: F401
 from app.homework.models.homework import Homework  # noqa: F401
+from app.lead.models.lead import Lead  # noqa: F401
+from app.lead.models.lead_attempt import LeadAttempt  # noqa: F401
+from app.lead.models.lead_form import LeadForm  # noqa: F401
 from app.lesson.models.lesson import Lesson  # noqa: F401
 from app.lesson.models.lesson_attendance import LessonAttendance  # noqa: F401
 from app.lesson.models.lesson_reminder import LessonReminder  # noqa: F401

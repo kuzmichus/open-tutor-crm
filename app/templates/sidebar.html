@@ -7,8 +7,8 @@
 
   Переменные:
       active_page — ключ активного пункта (calendar, schedules, home,
-                    bookings, tasks, students, mailings, groups, lessons,
-                    finance, stats, landing, settings). По умолчанию ''.
+                    bookings, leads, tasks, students, mailings, groups,
+                    lessons, finance, stats, landing, settings). По умолчанию ''.
       user_name   — имя пользователя (по умолчанию 'Сергей').
       user_role   — роль пользователя (по умолчанию 'Владелец').
 
@@ -77,6 +77,10 @@
         {{ nav_link('home', '/tutor/', 'layout-dashboard', 'Главная') }}
         {{ nav_link('bookings', '/tutor/bookings', 'calendar-check', 'Брони',
                     badge_url='/tutor/bookings/count') }}
+        {{ nav_link('leads', '/tutor/leads', 'inbox', 'Заявки',
+                    badge_url='/tutor/leads/count',
+                    badge_trigger='lead-saved',
+                    badge_title='Необработанных заявок') }}
         {{ nav_link('tasks', '/tutor/tasks', 'square-check-big', 'Задачи',
                     badge_url='/tutor/tasks/count',
                     badge_trigger='task-saved',

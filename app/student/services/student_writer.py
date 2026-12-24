@@ -126,8 +126,14 @@ def create_student(
     tutor_id: str,
     data: dict,
     rows: list[dict],
+    *,
+    commit: bool = True,
 ) -> tuple[Student | None, list[str]]:
-    """Создаёт ученика и его контакты; при ошибке ничего не сохраняет."""
+    """Создаёт ученика и его контакты; при ошибке ничего не сохраняет.
+
+    `commit=False` оставляет транзакцию открытой: так создание ученика из
+    заявки объединяется с атомарной привязкой к заявке в одну транзакцию.
+    """
     student = Student(tutor_id=tutor_id, color=assign_color(db, tutor_id))
     _apply_student_fields(student, data)
     db.add(student)
@@ -140,7 +146,10 @@ def create_student(
         return None, errors
 
     student.payer_contact_id = data["payer_contact_id"] or None
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return student, []
 
 

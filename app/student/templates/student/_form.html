@@ -76,6 +76,7 @@
                   x-show="tab === 'general'"
                   x-cloak>
                 <input type="hidden" name="from_card" value="{{ '1' if from_card else '' }}">
+                <input type="hidden" name="lead_id" value="{{ lead_id }}">
 
                 <div class="modal-body">
                     {% if errors %}
@@ -360,6 +361,7 @@
                   x-show="tab === 'settings'"
                   x-cloak>
                 <input type="hidden" name="from_card" value="{{ '1' if from_card else '' }}">
+                <input type="hidden" name="lead_id" value="{{ lead_id }}">
 
                 <div class="modal-body">
                     <fieldset class="form-section">

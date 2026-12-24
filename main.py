@@ -24,6 +24,7 @@ from app.files.views import router as files_router
 from app.group.views import router as group_router
 from app.homework.views import router as homework_router
 from app.landing.views import router as landing_router
+from app.lead.views import router as lead_router
 from app.lesson.views import router as lesson_router
 from app.mailing.views import router as mailing_router
 from app.scheduling.views import router as scheduling_router
@@ -53,6 +54,8 @@ def create_app() -> FastAPI:
     # Составление расписания: черновики подбора окон (`/tutor/schedules`).
     app.include_router(scheduling_router)
     app.include_router(booking_router)
+    # Заявки: страница кабинета `/tutor/leads` и публичные формы `/f/...`.
+    app.include_router(lead_router)
     app.include_router(stats_router)
     app.include_router(task_router)
     # Лендинг: публичные картинки редактора (`/landing-assets/...`).

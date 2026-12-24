@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Заявки — Open Tutor CRM{% endblock %}
+
+{# Клиентское состояние заявок и диалога формы (Alpine.data `leadCard`,
+   `leadFormDialog`, `leadCopy`). Идёт до alpine.min.js: подписка на
+   `alpine:init` должна сработать раньше обхода DOM. #}
+{% block head %}
+    <script src="/static/leads.js" defer></script>
+{% endblock %}
+
+{% block body %}
+    {% include "sidebar.html" %}
+
+    <!-- Мобильная шапка -->
+    <header class="mobile-header">
+        <button class="btn btn--ghost btn--icon" type="button" data-sidebar-open aria-label="Открыть меню">
+            <i data-lucide="menu"></i>
+        </button>
+        <span class="sidebar__brand">OpenTutorCRM</span>
+    </header>
+
+    <main class="main">
+        <div class="main__container">
+            <a class="back-link" href="/tutor/">
+                <i data-lucide="arrow-left"></i>
+                Назад
+            </a>
+
+            <div class="page-header">
+                <h1>Заявки</h1>
+                <p>Заявки с публичных форм и настройка самих форм</p>
+            </div>
+
+            {# Вкладка хранится в URL-параметре: перезагрузка и ссылка
+               сохраняют выбранный раздел (спека lead-management). #}
+            <nav class="tabs lead-tabs" aria-label="Разделы заявок">
+                <a class="tab lead-tabs__item{% if tab == 'leads' %} tab--active lead-tabs__item--active{% endif %}"
+                   href="/tutor/leads?tab=leads"
+                   {% if tab == 'leads' %}aria-current="page"{% endif %}>
+                    Заявки
+                </a>
+                <a class="tab lead-tabs__item{% if tab == 'forms' %} tab--active lead-tabs__item--active{% endif %}"
+                   href="/tutor/leads?tab=forms"
+                   {% if tab == 'forms' %}aria-current="page"{% endif %}>
+                    Формы
+                </a>
+            </nav>
+
+            {% if tab == 'leads' %}
+            <div class="lead-filters" role="group" aria-label="Фильтр заявок">
+                <a class="lead-filters__link{% if status == 'new' %} lead-filters__link--active{% endif %}"
+                   href="/tutor/leads?tab=leads&status=new">Новые</a>
+                <a class="lead-filters__link{% if status == 'processed' %} lead-filters__link--active{% endif %}"
+                   href="/tutor/leads?tab=leads&status=processed">Обработанные</a>
+            </div>
+
+            <div id="leads-content"
+                 hx-get="/tutor/leads/list?status={{ status }}"
+                 hx-trigger="lead-saved from:body"
+                 hx-swap="innerHTML">
+                {% include "lead/_leads.html" %}
+            </div>
+            {% else %}
+            <div id="forms-content"
+                 hx-get="/tutor/leads/forms"
+                 hx-trigger="lead-saved from:body"
+                 hx-swap="innerHTML">
+                {% include "lead/_forms.html" %}
+            </div>
+            {% endif %}
+
+            {# Сюда htmx вставляет карточку заявки и диалог формы. #}
+            <div id="modal"></div>
+        </div>
+    </main>
+
+    <!-- Нижний таб-бар (мобилка) -->
+    <nav class="bottom-bar" aria-label="Быстрая навигация">
+        <a href="/tutor/calendar" class="bottom-bar__item">
+            <i data-lucide="calendar"></i><span>Календарь</span>
+        </a>
+        <a href="/tutor/" class="bottom-bar__item">
+            <i data-lucide="layout-dashboard"></i><span>Главная</span>
+        </a>
+        <a href="/tutor/bookings" class="bottom-bar__item">
+            <i data-lucide="calendar-check"></i><span>Брони</span>
+        </a>
+        <a href="/tutor/tasks" class="bottom-bar__item">
+            <i data-lucide="square-check-big"></i><span>Задачи</span>
+        </a>
+        <a href="#" class="bottom-bar__item" data-sidebar-open>
+            <i data-lucide="menu"></i><span>Ещё</span>
+        </a>
+    </nav>
+{% endblock %}

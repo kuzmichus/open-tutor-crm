@@ -29,6 +29,7 @@ TEMPLATE_DIRS = [
     _APP_DIR / "slot" / "templates",  # модуль slot
     _APP_DIR / "scheduling" / "templates",  # модуль scheduling
     _APP_DIR / "booking" / "templates",  # модуль booking
+    _APP_DIR / "lead" / "templates",  # модуль lead (заявки)
     _APP_DIR / "finance" / "templates",  # модуль finance
     _APP_DIR / "stats" / "templates",  # модуль stats
     _APP_DIR / "task" / "templates",  # модуль task
@@ -170,3 +171,11 @@ from app.landing.services.template import (  # noqa: E402
 )
 
 register_landing_template_helpers()
+
+# Функции отображения модуля заявок (подписи статусов, дата отправки,
+# абсолютная ссылка и iframe формы).
+from app.lead.services.presentation import (  # noqa: E402
+    register_template_helpers as register_lead_template_helpers,
+)
+
+register_lead_template_helpers()

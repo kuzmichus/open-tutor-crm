@@ -44,6 +44,7 @@ def form_context(
     rows: list[dict] | None = None,
     from_card: bool = False,
     tab: str = "general",
+    lead_id: str = "",
 ) -> dict:
     """Готовит контекст `_form.html` для создания или редактирования.
 
@@ -119,6 +120,9 @@ def form_context(
         "action": action,
         "title": title,
         "from_card": from_card,
+        # Необязательная связь с заявкой: скрытое поле уходит в POST,
+        # чтобы после сохранения отметить заявку обработанной.
+        "lead_id": lead_id,
         # Вкладка, на которой открывается модалка. Пришло из адреса —
         # проверено вьюхой по закрытому списку (см. `TAB_NAMES`).
         "tab": tab,

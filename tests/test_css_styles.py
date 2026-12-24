@@ -118,6 +118,7 @@ TEMPLATE_SETS = [
     ("tutor", ROOT / "app" / "tutor" / "templates" / "tutor", None, None),
     ("slot", ROOT / "app" / "slot" / "templates" / "slot", None, None),
     ("booking", ROOT / "app" / "booking" / "templates" / "booking", None, None),
+    ("lead", ROOT / "app" / "lead" / "templates" / "lead", None, None),
     (
         "unavailability",
         ROOT / "app" / "unavailability" / "templates" / "unavailability",

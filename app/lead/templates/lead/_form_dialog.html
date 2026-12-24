@@ -1,0 +1,132 @@
+{# Диалог создания и редактирования формы заявки.
+
+   Один шаблон на создание, правку и повторный показ с ошибками
+   (`lead/services/form_dialog.py`). У каждого из семи полей — чекбокс
+   видимости, подпись (пустая = подпись по умолчанию) и чекбокс
+   «обязательное»; скрытие поля сбрасывает и блокирует обязательность
+   (Alpine-компонент `leadFormDialog` в leads.js).
+
+   Контекст: form, form_name, dialog_fields, errors, action, public_link. #}
+<div class="modal-root"
+     id="lead-form-dialog"
+     x-data="leadFormDialog()"
+     x-show="open"
+     x-cloak
+     @keydown.escape.window="close()"
+     @lead-form-closed.window="close()">
+    <div class="modal-overlay" @click="close()"></div>
+
+    <div class="modal-content" role="dialog" aria-modal="true"
+         aria-labelledby="lead-form-dialog-title">
+        <div class="modal-header">
+            <h2 id="lead-form-dialog-title">
+                {% if form %}Форма заявки{% else %}Новая форма{% endif %}
+            </h2>
+            <button class="btn btn--ghost btn--icon" type="button"
+                    @click="close()" aria-label="Закрыть">
+                <i data-lucide="x"></i>
+            </button>
+        </div>
+
+        <form class="modal-form" id="lead-form-form"
+              hx-post="{{ action }}"
+              hx-target="#lead-form-dialog"
+              hx-swap="outerHTML">
+            <div class="modal-body">
+                {% if errors %}
+                <div class="error" role="alert">
+                    <ul>
+                        {% for message in errors %}
+                        <li>{{ message }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
+
+                <div class="field field--full">
+                    <label class="label" for="lead-form-name">Название формы</label>
+                    <input class="input" id="lead-form-name" type="text"
+                           name="name" required maxlength="100"
+                           placeholder="Например, «Заявка на пробный урок»"
+                           value="{{ form_name }}">
+                </div>
+
+                <fieldset class="form-section">
+                    <legend class="form-section__title">Поля формы</legend>
+                    {% for field in dialog_fields %}
+                    <div class="lead-form-field"
+                         x-data="{ visible: {{ 'true' if field.visible else 'false' }} }">
+                        <div class="lead-form-field__head">
+                            <span class="lead-form-field__title">{{ field.default_label }}</span>
+                            <label class="checkbox lead-form-field__visible">
+                                <input type="checkbox"
+                                       name="field_{{ field.key }}_visible"
+                                       x-model="visible"
+                                       @change="if (!visible) { $el.closest('.lead-form-field').querySelector('[data-required]').checked = false }"
+                                       {% if field.visible %}checked{% endif %}>
+                                <span>Показывать</span>
+                            </label>
+                        </div>
+                        <label class="lead-form-field__label">
+                            <span class="label">Подпись</span>
+                            <input class="input" type="text"
+                                   name="field_{{ field.key }}_label"
+                                   maxlength="100"
+                                   placeholder="{{ field.default_label }}"
+                                   value="{{ field.label }}">
+                        </label>
+                        <label class="checkbox lead-form-field__required">
+                            <input type="checkbox"
+                                   name="field_{{ field.key }}_required"
+                                   data-required
+                                   :disabled="!visible"
+                                   {% if field.required %}checked{% endif %}>
+                            <span>Обязательное</span>
+                        </label>
+                    </div>
+                    {% endfor %}
+                </fieldset>
+
+                {% if public_link %}
+                <fieldset class="form-section lead-form-link"
+                          x-data="leadCopy()">
+                    <legend class="form-section__title">Ссылка на форму</legend>
+                    <div class="lead-form-link__row">
+                        <a class="lead-form-link__url" href="{{ public_link.url }}"
+                           target="_blank" rel="noopener noreferrer"
+                           data-copy="{{ public_link.url }}">{{ public_link.url }}</a>
+                        <button class="btn btn--outline btn--sm" type="button"
+                                data-copy="{{ public_link.url }}"
+                                title="Скопировать ссылку на форму"
+                                @click="copy($el.dataset.copy, 'url')">
+                            <i data-lucide="link"></i>
+                            <span x-show="copied !== 'url'">Скопировать ссылку</span>
+                            <span x-show="copied === 'url'" x-cloak>Ссылка скопирована</span>
+                        </button>
+                    </div>
+                    <label class="lead-form-link__code-label">
+                        <span class="label">HTML-код iframe</span>
+                        <textarea class="input lead-form-link__code" rows="2"
+                                  readonly>{{ public_link.iframe }}</textarea>
+                    </label>
+                    <button class="btn btn--outline btn--sm" type="button"
+                            data-copy="{{ public_link.iframe }}"
+                            title="Скопировать HTML-код iframe формы"
+                            @click="copy($el.dataset.copy, 'iframe')">
+                        <i data-lucide="code"></i>
+                        <span x-show="copied !== 'iframe'">Скопировать HTML-код</span>
+                        <span x-show="copied === 'iframe'" x-cloak>Код скопирован</span>
+                    </button>
+                </fieldset>
+                {% endif %}
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn btn--ghost" type="button" @click="close()">
+                    Отмена
+                </button>
+                <button class="btn btn--primary" type="submit">Сохранить</button>
+            </div>
+        </form>
+    </div>
+</div>

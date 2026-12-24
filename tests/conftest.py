@@ -459,3 +459,77 @@ def contact_factory(tutor_factory):
             return contact.id
 
     return _create
+
+
+@pytest.fixture()
+def lead_form_factory(tutor_factory):
+    """Создаёт форму заявки и возвращает её id.
+
+    По умолчанию — все семь полей видимы с настройками новой формы.
+    `fields` можно передать явно (например, чтобы скрыть или переименовать).
+    """
+
+    def _create(
+        tutor_id: str | None = None,
+        name: str | None = None,
+        fields: list[dict] | None = None,
+        **extra,
+    ):
+        from uuid import uuid4
+
+        from app.database import SessionLocal
+        from app.lead.models.lead_form import LeadForm
+        from app.lead.services.fields import default_fields
+
+        if tutor_id is None:
+            tutor_id = tutor_factory()
+        if name is None:
+            name = f"Форма {uuid4().hex[:8]}"
+        if fields is None:
+            fields = default_fields()
+
+        with SessionLocal() as session:
+            form = LeadForm(tutor_id=tutor_id, name=name, fields=fields, **extra)
+            session.add(form)
+            session.commit()
+            return form.id
+
+    return _create
+
+
+@pytest.fixture()
+def lead_factory(lead_form_factory):
+    """Создаёт заявку и возвращает её id.
+
+    По умолчанию — новая заявка с заполненными именем и телефоном ученика.
+    `fields` можно передать готовым снимком.
+    """
+
+    def _create(
+        form_id: str | None = None,
+        status: str = "new",
+        fields: list[dict] | None = None,
+        **extra,
+    ):
+        from app.database import SessionLocal
+        from app.lead.models.lead import Lead
+
+        if form_id is None:
+            form_id = lead_form_factory()
+        if fields is None:
+            fields = [
+                {"key": "student_name", "label": "Имя ученика", "value": "Маша"},
+                {
+                    "key": "student_phone",
+                    "label": "Телефон ученика",
+                    "value": "+7 999 000-00-00",
+                },
+            ]
+
+        with SessionLocal() as session:
+            lead = Lead(form_id=form_id, status=status, fields=fields, **extra)
+            session.add(lead)
+            session.commit()
+            return lead.id
+
+    return _create
