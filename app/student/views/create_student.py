@@ -5,7 +5,10 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.common.responses import is_htmx
+from app.common.services.forms import text_value
 from app.database import get_db
+from app.lead.services.access import get_owned_lead
+from app.lead.services.lead_writer import attach_student
 from app.student.services.access import require_tutor_id
 from app.student.services.form_context import form_context
 from app.student.services.list_metrics import attach_card_metrics
@@ -34,33 +37,56 @@ async def create_student_view(
 
     `tutor_id`, переданный в форме, игнорируется: владелец всегда вошедший
     репетитор. Успех — карточка ученика для вставки в сетку, ошибка — та же
-    форма с сообщением.
+    форма с сообщением. При `lead_id` сначала проверяется владение заявкой
+    и отсутствие связи, а после создания заявка помечается обработанной
+    и получает `student_id`; открывается карточка ученика.
     """
     form = await request.form()
     data, errors = parse_student_form(form)
     rows = parse_contact_rows(form)
     errors = errors + validate_contacts(rows)
 
+    lead_id = text_value(form, "lead_id")
+    lead = None
+    if lead_id:
+        lead = get_owned_lead(db, lead_id, tutor_id)
+        if lead.student_id:
+            errors = errors + ["Ученик по этой заявке уже создан."]
+
     if errors:
-        context = form_context(
+        return _form_response(
+            request,
             db,
-            form_from_data(data),
-            tutor_id=tutor_id,
-            errors=errors,
-            rows=rows,
+            tutor_id,
+            data,
+            errors,
+            rows,
+            lead_id=lead_id,
         )
-        return templates.TemplateResponse(request, "student/_form.html", context)
 
     student, save_errors = create_student(db, tutor_id, data, rows)
     if save_errors:
-        context = form_context(
+        return _form_response(
+            request,
             db,
-            form_from_data(data),
-            tutor_id=tutor_id,
-            errors=save_errors,
-            rows=rows,
+            tutor_id,
+            data,
+            save_errors,
+            rows,
+            lead_id=lead_id,
         )
-        return templates.TemplateResponse(request, "student/_form.html", context)
+
+    if lead is not None:
+        attach_student(db, lead, student.id)
+
+    if lead is not None:
+        target = f"/tutor/students/{student.id}"
+        if not is_htmx(request):
+            return RedirectResponse(url=target, status_code=303)
+        response = HTMLResponse(content="", status_code=200)
+        response.headers["HX-Redirect"] = target
+        response.headers["HX-Trigger"] = "lead-saved"
+        return response
 
     if not is_htmx(request):
         return RedirectResponse(url="/tutor/students", status_code=303)
@@ -76,3 +102,25 @@ async def create_student_view(
     response.headers["HX-Reswap"] = "afterbegin"
     response.headers["HX-Trigger"] = "student-saved"
     return response
+
+
+def _form_response(
+    request,
+    db,
+    tutor_id,
+    data,
+    errors,
+    rows,
+    *,
+    lead_id: str,
+) -> HTMLResponse:
+    """Повторный показ формы ученика с ошибками и сохранённым `lead_id`."""
+    context = form_context(
+        db,
+        form_from_data(data),
+        tutor_id=tutor_id,
+        errors=errors,
+        rows=rows,
+        lead_id=lead_id,
+    )
+    return templates.TemplateResponse(request, "student/_form.html", context)
